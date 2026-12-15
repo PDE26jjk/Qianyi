@@ -11,7 +11,7 @@ Chinese version of this file: [README.zh-CN.md](README.zh-CN.md).
 
 | Part | What it is | Where |
 | --- | --- | --- |
-| **Qianyi** (this repository) | The Blender add-on. Blender 4.3+, GPL-3.0-or-later. | <https://github.com/PDE26jjk/Qianyi> |
+| **Qianyi** (this repository) | The Blender add-on. Blender 5.2+, GPL-3.0-or-later. | <https://github.com/PDE26jjk/Qianyi> |
 | **Qianyi_DP** | The simulation and geometry engine: C++20 + CUDA + pybind11, built into a Python extension module for Blender's interpreter. | <https://github.com/PDE26jjk/Qianyi_DP> |
 
 The add-on cannot simulate anything on its own: it builds the mesh payload and
@@ -21,7 +21,7 @@ release.
 
 ## Requirements
 
-- Blender 4.3 or newer.
+- Blender 5.2 or newer.
 - An NVIDIA GPU with a working CUDA driver. The add-on cannot do its work
   without one: the engine is a CUDA program, and it runs not only the simulation
   but also the pattern meshing (point sampling and triangulation), the outline

@@ -10,7 +10,7 @@
 
 | 部分 | 是什么 | 位置 |
 | --- | --- | --- |
-| **Qianyi**（本仓库） | Blender 插件，要求 Blender 4.3+，GPL-3.0-or-later | <https://github.com/PDE26jjk/Qianyi> |
+| **Qianyi**（本仓库） | Blender 插件，要求 Blender 5.2+，GPL-3.0-or-later | <https://github.com/PDE26jjk/Qianyi> |
 | **Qianyi_DP** | 模拟与几何引擎：C++20 + CUDA + pybind11，编译成 Blender 能导入的 Python 扩展模块 | <https://github.com/PDE26jjk/Qianyi_DP> |
 
 插件本身不能模拟：它负责组装网格与缝线数据，求解由引擎完成。所以发布时两个仓库
@@ -18,7 +18,7 @@
 
 ## 运行要求
 
-- Blender 4.3 或更高版本。
+- Blender 5.2 或更高版本。
 - 英伟达（NVIDIA）显卡与可用的 CUDA 驱动。引擎是 CUDA 程序，运行的不只是模拟：
   版片网格生成（点采样与三角剖分）、轮廓自交检测、缝线辅助计算也都在引擎里，
   因此没有 CUDA 设备的机器无法完成这些工作。

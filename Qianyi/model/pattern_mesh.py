@@ -364,9 +364,10 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
     # A mesh of triangles has loop_start = 3i and loop_total = 3 whatever the
     # point order is, so the arrays that are already there keep them.
     if fast_write:
-        # Blender 4.x keeps one array of loop offsets, `count + 1` of them, and
+        # The mesh keeps one array of loop offsets, `count + 1` of them, and
         # reads loop_start and loop_total out of it: for triangles that array is
-        # 0, 3, 6, ... 3 * count.
+        # 0, 3, 6, ... 3 * count. Checked on Blender 5.2.2, and the stride check
+        # above is what keeps the copy to the layout it was written for.
         memmove(mesh.polygons[0].as_pointer(),
                 np.arange(0, num_polygons * 3 + 1, 3, dtype=np.int32))
     else:

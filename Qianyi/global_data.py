@@ -40,13 +40,14 @@ def get_obj_by_uuid(uuid, check_uuid=True, check_valid=False):
             # The map can still hold a Python wrapper whose Blender data is
             # gone (the UI, an operator or user code in a notebook deleted it),
             # and touching removed data must not take Blender down. Measured on
-            # Blender 4.5.6, for the ways our data disappears:
+            # Blender 5.2.2, for the ways our data disappears:
             #   - a datablock (Object, NodeTree) was removed: any property read
             #     raises ReferenceError;
             #   - an item was removed from a collection (patterns.remove,
             #     edges.remove): the wrapper reads back as a default, so
-            #     `global_uuid` is -1 - or, when the collection shifted another
-            #     item onto it, simply a different uuid;
+            #     `global_uuid` no longer matches what was asked for - or, when
+            #     the collection shifted another item onto it, simply a
+            #     different uuid;
             #   - nothing was removed: the uuid still matches.
             # So one guarded uuid read answers both "still alive" and "still
             # this object", which is what the identity check below needs

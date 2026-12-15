@@ -355,6 +355,14 @@ def side_pieces(side):
     for run_index, span in enumerate(spans):  # loop: one drawn run of this side per step
         start = pattern.boundary_section(span.line1, span.pos1, span.reverse)
         end = pattern.boundary_section(span.line2, span.pos2, span.reverse)
+        if start is None and span.reverse:
+            # A walk against the chain has nothing to stand on at its start:
+            # nothing lies below the chain's own start. Its stop may be there -
+            # `end is None` is how a run that ends at the chain's start reads -
+            # which is why only the start is refused.
+            raise ValueError(
+                f"a reversed sewing span at {span.pos1:.4f} -> {span.pos2:.4f} runs "
+                f"past the start of its chain: pos1 has to be its far end")
         pieces = walk_pieces(start, end, span.reverse)
         far_end = 0 if span.reverse else len(pieces) - 1
         for position, piece in enumerate(pieces):
@@ -524,20 +532,34 @@ def span_pieces(pattern, span):
     reverse = bool(span.reverse)
     sec_start = pattern.find_or_add_section(line1, span.pos1)
     sec_end = pattern.find_or_add_section(line2, span.pos2)
+    if not reverse:
+        if sec_start is None:
+            raise ValueError(
+                f"a sewing span at {span.pos1:.4f} -> {span.pos2:.4f} (reverse=False) "
+                f"has no section at its start: the edge it sits on cannot be sewn there")
+        return sec_start, sec_end, walk_pieces(sec_start, sec_end, reverse)
+    if sec_end is None:
+        # Nothing begins at the far end of an open chain, so a run cannot end
+        # there: read backwards, its stop would be beyond where it started.
+        raise ValueError(
+            f"a reversed sewing span cannot end at the far end of an open edge "
+            f"(pos1={span.pos1:.4f}, pos2={span.pos2:.4f})")
+    # A run read backwards starts at its far end and stops at its own start.
+    # Both boundaries are read against the edge's pieces by the same rule the
+    # stitch walk uses, so the pieces the linking run cut are the pieces the walk
+    # follows: `piece_before_boundary` answers with the piece below the boundary,
+    # or the edge's last one when nothing begins there (the chain's far end).
+    key, index = pattern.key_of(line1)
+    pieces = pattern.sections_for_edge(key, index)
+    sec_start = (pattern.piece_before_boundary(sec_start, pieces)
+                 if pieces else None)
+    # None here is the start of an open chain: that is where a walk against the
+    # chain stops, so a reversed run may end there but cannot begin there.
+    sec_end = sec_end.prev
     if sec_start is None:
         raise ValueError(
-            f"a sewing span at {span.pos1:.4f} -> {span.pos2:.4f} (reverse={reverse}) "
-            f"has no section at its start: the edge it sits on cannot be sewn there")
-    if reverse:
-        if sec_end is None:
-            raise ValueError(
-                f"a reversed sewing span cannot end at the far end of an open "
-                f"edge (pos1={span.pos1:.4f}, pos2={span.pos2:.4f})")
-        sec_start, sec_end = sec_start.prev, sec_end.prev
-        if sec_start is None or sec_end is None:
-            raise ValueError(
-                f"a reversed sewing span at {span.pos1:.4f} -> {span.pos2:.4f} runs "
-                f"past the start of its edge: pos1 has to be the far end")
+            f"a reversed sewing span at {span.pos1:.4f} -> {span.pos2:.4f} runs "
+            f"past the start of its edge: pos1 has to be the far end")
     return sec_start, sec_end, walk_pieces(sec_start, sec_end, reverse)
 
 

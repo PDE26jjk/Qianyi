@@ -33,6 +33,15 @@ sides SHALL be on one pattern each, so a seam joins exactly two patterns.
 - **WHEN** a span is added to a set whose other spans are on a different pattern
 - **THEN** the span is refused with the reason, because a seam joins two patterns
 
+#### Scenario: A span drawn backwards along an open internal line
+
+- **WHEN** a span is drawn along an open internal line against the line's own
+  direction, from its far end back towards its start
+- **THEN** the span is a span like any other: the run that cuts its boundaries
+  and the walk that reads them back take it the same way, so it is stitched -
+  and a span that would begin at the line's own start, where a walk against the
+  chain has nothing to run on, is refused with that reason
+
 ### Requirement: The two sides are matched by proportional section mapping
 
 The seam SHALL build the sections of a side by concatenating the sections of its

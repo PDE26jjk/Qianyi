@@ -747,7 +747,11 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         `reverse` asks for the piece below the boundary, which is where a walk
         against the chain starts (and stops). A seam only has an exact boundary
         here once it has been linked, so a missing one is reported rather than
-        silently walking a longer range.
+        silently walking a longer range. None is an answer of its own: it is the
+        far end of an open chain, where no piece begins, and - read backwards -
+        the chain's own start, where nothing lies below and a walk against the
+        chain stops. A reversed run may stop there but cannot start there, which
+        is the caller's check to make.
         """
         eps = 1e-5
         key, index = self.key_of(edge)
@@ -771,12 +775,26 @@ class Pattern(PropertyGroup, ModelData, Selectable):
                     f"section boundary at {pos:.4f}: the sewing that ends there "
                     f"has not been linked")
         if reverse:
-            section = pieces[-1] if section is None else section.prev
-            if section is None:
-                raise ValueError(
-                    f"edge {edge.get_index()} has nothing before position "
-                    f"{pos:.4f}, so a reversed sewing cannot start there")
+            section = self.piece_before_boundary(section, pieces)
         return section
+
+    @staticmethod
+    def piece_before_boundary(section, pieces):
+        """The piece a walk against the chain reaches at one boundary.
+
+        `section` is the piece that begins at the boundary, and None is what both
+        readers answer for the far end of an open chain, where no piece begins:
+        the piece a reversed walk reaches there is the last one of the edge,
+        because that is the piece whose end is the chain's end. The other answer
+        is the piece below the boundary - and None again where there is none,
+        which is the start of an open chain and where such a walk stops.
+
+        Both readers of a run's boundaries come through here: the one that cuts
+        the boundary in (`find_or_add_section`) and the one that reads it back
+        (`boundary_section`). A run therefore cannot be cut one way and walked
+        another, which is what letting each of them decide for itself did.
+        """
+        return pieces[-1] if section is None else section.prev
 
     def gen_mesh_edge_points_and_sections(self):
         """The outline's samples and the pattern's own pieces they came from.

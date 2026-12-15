@@ -579,6 +579,25 @@
   `.agents/scratch/probe_m2n_edit_drag.py`, which now drives the drag with numpy
   places - the types the real callback hands over - and pins that a measured
   travel is a Python float and that comparing it is a Python bool)
+- [x] 8.17 Read a run drawn backwards on an open chain the same way in both
+  readers (`Pattern.piece_before_boundary` is now the one rule for it - the piece
+  below the boundary, or the edge's last piece when nothing begins there, the
+  far end of an open chain - and both the reader that cuts a boundary in
+  (`find_or_add_section`) and the one that reads it back (`boundary_section`) go
+  through it. Before it, a run drawn from an open internal line's far end back
+  towards its start could not be sewn at all: the merge refused it with "has no
+  section at its start". The fix that came first only taught the merge, so the
+  shape that ends at the chain's own start was cut one way and walked another -
+  the seam was made and then failed in `get_stitch_data`, the mesh and the
+  simulation, with nothing for the guard to report; `boundary_section` answers
+  None there now, which is where a walk against the chain stops, and
+  `side_pieces` refuses only a *start* with nothing below it, naming pos1.
+  Checked by `.agents/scratch/probe_reverse_internal.py`: the four shapes a
+  backwards run on a 60 mm open line can take - from the far end, over the whole
+  line back to its start, inside it, and a forwards control - build, link, walk
+  and reach the payload and the mesh, the shape that begins at the line's own
+  start is refused with "pos1 has to be the far end", and the pre-fix reader is
+  replayed beside them to show what changed)
 
 ## 9. Copy options
 

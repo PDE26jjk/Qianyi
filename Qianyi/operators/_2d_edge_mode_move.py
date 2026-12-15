@@ -4,6 +4,8 @@ from bpy.types import Context
 from bpy.utils import register_classes_factory
 
 from ..model.pattern import interactive_edit_allowed
+from ..model import symmetry as sym, symmetry_edits
+from ._2d_symmetry import preview
 from ..model.generator import generation_lock
 from ..model.geometry import Edge2D, Vertex2D
 from ..model.model_data import owner_pattern
@@ -65,10 +67,22 @@ class NODE_OT_edge_mode_move(Operator2DBase, StateOperator):
                 return True
         return False
 
+    def invoke(self, context, event):
+        self.start_view = region2view_coord(context, (event.mouse_region_x, event.mouse_region_y))
+        result = super().invoke(context, event)
+        # A menu or scripted invocation may already have delivered the final click.
+        # A finished operator must never leave a live modal handler behind.
+        if result == {'RUNNING_MODAL'}:
+            context.window_manager.modal_handler_add(self)
+        return result
+
+    def execute(self, context):
+        # A move needs a fresh initiating pointer, including when invoked via F3.
+        return {'CANCELLED'}
+
     def setup_state_machine(self, context):
         # console.info("in setup_state_machine")
         context.window.cursor_modal_set("CROSSHAIR")
-        context.window_manager.modal_handler_add(self)
         self.draw_manager: TempDrawManager = global_data.temp_draw_manager
         self.draw_manager.clear()
 
@@ -94,6 +108,10 @@ class NODE_OT_edge_mode_move(Operator2DBase, StateOperator):
                 move_point_set.add(obj.vertex1)
             elif isinstance(obj, Vertex2D):
                 move_point_set.add(obj)
+        self.symmetric = any(sym.enabled(p) for p in self.pattern_set)
+        if self.symmetric:
+            self.setup_symmetric_move(context, p1state, move_point_set)
+            return
         for p in move_point_set:
             p.impacted = True
 
@@ -151,7 +169,56 @@ class NODE_OT_edge_mode_move(Operator2DBase, StateOperator):
 
         p1state.data_change_cb.append(cb1)
 
+    def setup_symmetric_move(self, context, state, points):
+        self.plans = []
+        self.error = None
+        picked = self.draw_manager.picked_pattern() or self.project.active_pattern
+        groups = {}
+        for point in points:  # One group per selected Sketch, including linked instances.
+            owner = owner_pattern(point)
+            if owner is not None:
+                groups.setdefault(owner, []).append(point.global_uuid)
+        drivers = {}
+        gestures = {}
+        for p in groups:
+            if sym.enabled(p):
+                reader = picked if picked and picked.sketch_uuid == p.sketch_uuid else p
+                drivers[p] = (reader, sym.cursor_side(reader, sym.axis_of(p), self.start_view))
+
+        def update(pick, ctx):
+            view = region2view_coord(ctx, pick.point_position)
+            self.plans = []
+            self.error = None
+            try:
+                for p, keys in groups.items():  # Each selected Sketch supplies one preview.
+                    if p not in drivers:
+                        raise sym.GeometryRefused("Move symmetric and ordinary patterns separately")
+                    reader, side = drivers[p]
+                    if not side:
+                        side = sym.cursor_side(reader, sym.axis_of(p), view)
+                        drivers[p] = reader, side
+                    delta = (np.asarray(reader.view_to_pattern_pos(view))
+                             - reader.view_to_pattern_pos(self.start_view))
+                    if p not in gestures:
+                        gestures[p] = symmetry_edits.prepare_move(reader, keys, side)
+                    self.plans.append(symmetry_edits.move_candidate(gestures[p], delta))
+            except sym.GeometryRefused as error:
+                self.error = str(error)
+                self.plans = []
+            preview(self.plans)
+            ctx.area.header_text_set(self.error)
+            ctx.area.tag_redraw()
+        state.data_change_cb.append(update)
+
     def handle_success(self, context: Context, state):
+        if self.symmetric:
+            if not self.plans:
+                self.report({'WARNING'}, self.error or "Choose a side of the centerline")
+                self.return_state = ReturnState.CANCELLED
+                return
+            for plan in self.plans:  # All candidates were validated before the first write.
+                plan.commit()
+            return
         if not self.updated:
             self.return_state = ReturnState.CANCELLED
             return
@@ -185,6 +252,8 @@ class NODE_OT_edge_mode_move(Operator2DBase, StateOperator):
         self.return_state = ReturnState.CANCELLED
 
     def fini(self, context: Context):
+        if getattr(self, "symmetric", False):
+            context.area.header_text_set(None)
         self.draw_manager.clear()
         context.area.tag_redraw()
 

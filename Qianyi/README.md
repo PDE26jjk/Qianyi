@@ -42,9 +42,10 @@ release.
 - **Pattern library**: 26 built-in parameterised components (rectangle, notched
   pattern, pleated pattern, waistband and the GarmentCode garment presets), plus
   user component folders that are re-scanned on reload.
-- **Sewings** join one edge span of one pattern to one edge span of another, with
-  a direction taken from the click, a colour, and the ability to span several
-  consecutive edges.
+- **Sewings** join ordered spans on two pattern sides. Each span can cross
+  several edges and has its own direction. At a gap, both facing endpoints
+  meet the corresponding vertex on a continuous partner. A shared vertex
+  on both sides produces one stitch.
 - **Simulation**: pick a solver, edit its parameter block (including unknown
   keys), run it freely or with the animation timeline, record and play a frame
   cache, and export the cache as a PC2 Mesh Cache modifier.
@@ -55,6 +56,26 @@ release.
   does not survive a rebuild.
 - **A script surface** (`qyapi`) that can build and drive all of the above from
   a plain Python statement, with one undo step per write.
+
+### Symmetric editing
+
+Select the piece and choose **Symmetry X** (horizontal) or **Y** (vertical)
+in the pattern panel or context menu. Move onto the canvas to preview which
+half to keep, highlighted in green. Check the header for affected sewing spans. Click to confirm
+or press Esc to cancel. The axis passes through the outer bounds after
+applying the displayed rotation. Linked copies share the result.
+
+In edge mode, start **G** on the side to edit when both sides are selected.
+The first unambiguous side drives the gesture even if the pointer crosses
+the axis. Select all vertices to widen or narrow the panel. In pattern
+mode a move still places the entire piece. **Off** preserves all geometry.
+
+The outline must meet the axis at two distinct junctions. Keep fan edits
+on one side and disable symmetry before cutting a piece apart. Use **Mirror
+Sewing** in sewing mode to create a corresponding seam explicitly. With
+automatic mesh rebuilding disabled, rebuild manually or start simulation
+to consume pending changes. Finish pending rebuilds before using older
+versions of the add-on.
 
 ## Roadmap
 
@@ -142,6 +163,14 @@ name are specified in `openspec/changes/<name>/`.
 - [ ] Darts as one command (mark, fold and close a dart).
 
 ### 6. Sewing
+
+To check material-space stitch positions in a fresh Blender session, make
+the matching `Qianyi_DP` build importable and run the following from the
+repository root. Omit `-- --sweep` to skip the 700 seeded mirror comparisons.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python tools/check_sewing_pairs.py -- --sweep
+```
 
 - [x] One-to-one seams with free start and end positions, spanning several
   consecutive edges, with a colour and a direction taken from the click.

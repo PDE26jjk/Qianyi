@@ -89,6 +89,9 @@ class NODE_OT_add_vertex(Operator2DBase):
 
         draw_manager: TempDrawManager = global_data.temp_draw_manager
         draw_manager.clear()
+        if pattern.sketch.symmetry_axis != 'OFF':
+            from ._2d_symmetry import insert
+            return insert(self, pattern, edge, add_point_pos)
 
         mc1 = draw_manager.add_moving_curve(edge)
         mc2 = draw_manager.add_moving_curve(edge)

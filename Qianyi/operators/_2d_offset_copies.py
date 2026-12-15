@@ -282,10 +282,17 @@ def offset_copies(pattern, source, *, parts=None, distance=None, count=1) -> dic
         raise GeometryRefused(
             f"none of the {len(offsets)} line(s) asked for lands inside "
             f"{pattern.name!r}", "; ".join(dropped))
-    lines = [pattern_geometry.write_curve_line(pattern, pieces) for pieces in planned]
-    pattern.mark_geometry_changed()
-    pattern_geometry._resample(pattern)
-    pattern.require_sketch().rebuild_meshes()
+    if pattern.sketch.symmetry_axis != 'OFF':
+        from ..model.symmetry_edits import add_lines
+        inputs = [([dict(p0=p[0], p1=p[-1], samples=p) for p in pieces], False, False)
+                  for pieces in planned]
+        candidate, lines = add_lines(pattern, inputs)
+        candidate.commit()
+    else:
+        lines = [pattern_geometry.write_curve_line(pattern, pieces) for pieces in planned]
+        pattern.mark_geometry_changed()
+        pattern_geometry._resample(pattern)
+        pattern.require_sketch().rebuild_meshes()
     pattern.project.clear_edge_finder()
     return {"pattern": pattern.name, "source": source["source"], "offsets": offsets,
             "lines": lines,

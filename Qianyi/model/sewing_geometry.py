@@ -6,7 +6,7 @@ so a run may go round it and come back - or one internal line, which is open
 unless it was drawn as a loop: a run on an open chain stays between its ends and
 turns round rather than wrapping past them.
 
-A place is stored as a fraction of its own edge's length (`SewingOneSide.pos1` /
+A place is stored as a fraction of its own edge's length (`SewingSpan.pos1` /
 `pos2`) - a relative length - so everything here that measures converts through
 the edge lengths and answers in millimetres.
 
@@ -309,29 +309,27 @@ def run_from(run, start_distance, travel) -> dict:
     forward = travel >= 0.0
     pieces = []
     remaining = abs(travel)
-    distance = float(start_distance)
-    guard = 0
-    while remaining > 1e-9 and guard <= len(run_edges(run)) + 1:
-        guard += 1
-        edge, pos, _point = run_place(run, distance)
+    edges = run_edges(run)
+    index = edge_index(run, start_edge)
+    pos = start_pos
+    # A full turn can touch its first edge twice. Step by edge index at a
+    # corner, where looking up the same distance can return the previous edge.
+    for _ in range(len(edges) + 1):
+        if remaining <= 1e-9:
+            break
+        edge = edges[index]
         length = float(edge.length or 0.0)
-        if length <= 0.0:
-            distance += 1e-6 if forward else -1e-6
-            continue
         room = (1.0 - pos) * length if forward else pos * length
         step = min(remaining, room)
-        if step <= 1e-9:
-            # The place sits exactly on a vertex: step over it rather than
-            # asking the same edge for another nothing-long piece.
-            distance += 1e-6 if forward else -1e-6
-            continue
-        to_pos = pos + step / length if forward else pos - step / length
-        points, steps = edge_samples(edge)
-        piece = slice_by_arc_length(points, min(pos, to_pos) * length,
-                                    max(pos, to_pos) * length)
-        pieces.append(piece if forward else piece[::-1])
-        remaining -= step
-        distance += step if forward else -step
+        if step > 0.0:
+            to_pos = pos + step / length if forward else pos - step / length
+            points, steps = edge_samples(edge)
+            piece = slice_by_arc_length(points, min(pos, to_pos) * steps[-1],
+                                        max(pos, to_pos) * steps[-1])
+            pieces.append(piece if forward else piece[::-1])
+            remaining -= step
+        index = (index + (1 if forward else -1)) % len(edges)
+        pos = 0.0 if forward else 1.0
     if not pieces:
         raise ValueError("this run covers nothing")
     polyline = pieces[0] if len(pieces) == 1 else np.vstack(pieces)
@@ -364,9 +362,11 @@ def span_run(span) -> tuple:
     total = run_length(run)
     if total > 0.0:
         travel -= total * round(travel / total)
-        if span.reverse and travel > 0.0:
+        # Coincident stored boundaries represent a full turn, matching the
+        # section walker. A drag of zero length still draws nothing.
+        if span.reverse and travel >= 0.0:
             travel -= total
-        elif not span.reverse and travel < 0.0:
+        elif not span.reverse and travel <= 0.0:
             travel += total
     return run, start, travel
 

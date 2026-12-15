@@ -259,7 +259,12 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
                 mesh.loop_triangles.foreach_get("vertices", tris)
                 stamp = _mark("loop_triangles read (fallback)", stamp)
                 tris = tris.reshape(-1, 3)
-            res_index, res_weight = geometry.find_map_weight(old_pattern_vertices, tris, all_points,
+            query = all_points
+            if pattern.pending_basis_angle:
+                # Undo the material basis change only for the old-mesh lookup.
+                c, s = np.cos(pattern.pending_basis_angle), np.sin(pattern.pending_basis_angle)
+                query = np.ascontiguousarray(all_points @ np.array(((c, -s), (s, c)), dtype=np.float32))
+            res_index, res_weight = geometry.find_map_weight(old_pattern_vertices, tris, query,
                                                              map_bounds=scale_data is not None)
             stamp = _mark("find_map_weight (old triangles -> new points)", stamp)
             # The layer the mesh holds now is what the carry maps, and the loop

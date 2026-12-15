@@ -108,6 +108,9 @@ class NODE_OT_corner(Operator2DBase):
         if refuse_generated_edit(self, project, pattern):
             return False
         self.crossing = crossing_check_enabled(context)
+        if pattern.sketch.symmetry_axis != 'OFF':
+            from ..model.symmetry_edits import corner_indices
+            indices = corner_indices(pattern, indices)
         self.pattern, self.indices = pattern, indices
         self.project = project
         self.limits = corner_limits(pattern, indices, mode=self.mode,
@@ -218,6 +221,9 @@ class NODE_OT_corner(Operator2DBase):
                     plan = plan_corner(self.pattern, self.indices, radius=self.radius,
                                        mode=self.mode, check_crossing=self.crossing,
                                        layout=self.limits)
+                if self.pattern.sketch.symmetry_axis != 'OFF':
+                    from ..model.symmetry_edits import corner_candidate
+                    plan["symmetric"], _ = corner_candidate(self.pattern, plan, self.mode)
             except geometry.GeometryRefused as refused:
                 self.blocked = refused
             else:
@@ -232,6 +238,9 @@ class NODE_OT_corner(Operator2DBase):
         if manager is None:
             return
         manager.clear_tool_preview()
+        if "symmetric" in plan:
+            from ._2d_symmetry import preview
+            preview([plan["symmetric"]])
         for entry in plan["entries"]:  # loop: one previewed corner per entry
             points = [self.pattern.pattern_to_view_pos(point) for point in entry["arc"]["points"]]
             for index in range(len(points) - 1):  # loop: one segment per pair
@@ -312,6 +321,8 @@ class NODE_OT_corner(Operator2DBase):
                 qmyi.set_hover_object(None)
         self.project.clear_edge_finder()  # the outline moved, so the snap finder is stale
         select_edges(self.project, report["corner_uuids"])
+        if report.get("lost_spans"):
+            self.report({'WARNING'}, f"Removed sewing spans: {report['lost_spans']}")
         self.report({'INFO'}, describe(report))
         return {'FINISHED'}
 
@@ -1029,6 +1040,9 @@ def corner_vertices(pattern, vertex_indices, *, radius, mode="ROUND",
     own far vertex, which works on one corner at a time. One Sketch serves the
     whole chain, so the write is made once and this pattern meshes from it.
     """
+    if pattern.sketch.symmetry_axis != 'OFF':
+        from ..model.symmetry_edits import corner
+        return corner(pattern, vertex_indices, radius, mode, merge, check_crossing)
     if merge:
         order = sorted({int(index) for index in vertex_indices})
         if len(order) != 1:

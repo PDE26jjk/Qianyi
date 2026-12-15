@@ -339,6 +339,11 @@ def fit_line(pattern, line, *, mode="EXTEND") -> dict:
     if len(kept) < 2 or (first_piece != last_piece and len(last_part) < 2):
         raise GeometryRefused("that line has nothing left to write")
 
+    if pattern.sketch.symmetry_axis != 'OFF':
+        from ..model.symmetry_edits import fit
+        return fit(pattern, line, first_piece, last_piece, kept,
+                   last_part if last_piece != first_piece else None, mode,
+                   (first["moved"], back["moved"]))
     removed = {line.edges[i].global_uuid for i in gone}
     if gone:
         drop_pieces(pattern, line, gone)

@@ -311,6 +311,9 @@ class NODE_OT_merge_connected(Operator2DBase):
             if pattern is not None:
                 by_sketch.setdefault(int(pattern.sketch_uuid), pattern)
         patterns = list(by_sketch.values())
+        if any(p.sketch.symmetry_axis != 'OFF' for p in patterns):
+            from ._2d_symmetry import delete_or_merge
+            return delete_or_merge(self, context, project, patterns, objs, merge=True)
         for pattern in patterns:
             if refuse_generated_edit(self, project, pattern):
                 return {'CANCELLED'}

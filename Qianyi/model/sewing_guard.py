@@ -10,10 +10,8 @@ merge - and the seam is not stitched either: it is flagged, the two patterns it
 joins are marked the way a crossing outline is (no mesh, no simulation start, the
 reason shown on the pattern), and the user is left to fix the seam graph.
 
-Sewing a longer side to a shorter one is not one of the ways a seam can fail, and
-nothing here looks at lengths or at sample counts: the two sides are paired by
-the pieces the linking run left, so a puff sleeve's cap goes into its armhole and
-a band onto the edge it trims.
+Different lengths and different numbers of drawn spans are allowed. Each
+pair of linked pieces must agree on direction and the number of mesh steps.
 
 The check is a walk over the pieces, not a stitch, so it can run every time the
 seam graph is re-linked - including right after an edit, before any mesh is
@@ -26,7 +24,7 @@ from __future__ import annotations
 from ..utilities.console import console
 from .model_data import define_temp_prop
 from .pattern import Pattern, VALIDITY_INVALID, VALIDITY_UNKNOWN
-from .sewing import Sewing, side_pieces
+from .sewing import Sewing, side_sections
 
 # The flag a seam carries while its sides do not pair, and the mark this module
 # leaves on a pattern so it clears what it wrote and nothing else.
@@ -51,13 +49,8 @@ def seam_error(sewing):
     walked, and that is reported where it happens (`calc_sewing_sections` warns
     about it), not here.
 
-    The two sides are paired by the pieces the linking run left
-    (`pair_by_sections`), so a side that is longer, or a join where one side has
-    two samples and the other one, is stitched rather than refused, and nothing
-    here compares the walks. What is left is a seam the linking run did not pair
-    - a piece of one side with no linked piece on the other, which is what
-    happens when another seam cuts the same edge and the cut is not mirrored -
-    and the seam with nothing to stitch at all, whose drawn runs are gone.
+    A gap can contribute two distinct endpoints on just one side. Compare
+    corresponding sections here, before reading the mesh or counting stitches.
     """
     if not len(sewing.side1.spans) or not len(sewing.side2.spans):
         # A side whose drawn runs were all dropped - an edge it used was removed,
@@ -67,8 +60,8 @@ def seam_error(sewing):
         return (f"{which} holds no drawn run left, so there is nothing to stitch: "
                 f"draw a run on it, or remove the seam")
     try:
-        first = side_pieces(sewing.side1)
-        second = side_pieces(sewing.side2)
+        first = list(side_sections(sewing.side1))
+        second = list(side_sections(sewing.side2))
     except ValueError:
         # A side whose boundaries the linking run did not place at all: that is
         # reported where it happens (`calc_sewing_sections` warns about it).
@@ -77,6 +70,19 @@ def seam_error(sewing):
         return (f"its two sides were cut into {len(first)} and {len(second)} pieces, "
                 f"so the linking run did not pair them: another seam cuts the same "
                 f"edge, and the cut is not mirrored onto this one")
+    for index, ((a, ra, _, _), (b, rb, _, _)) in enumerate(zip(first, second)):
+        # Other components can still have a valid grid from an earlier run.
+        # Their numeric link ids no longer index the current linking table.
+        group = a.linked_group()
+        other = b.linked_group()
+        if group is None and other is None:
+            continue
+        if group is not other:
+            return f"section {index + 1} is linked to a different part of the seam"
+        if a.seg != b.seg or a.seg < 1:
+            return f"section {index + 1} has incompatible sampling on the two sides"
+        if (a.is_reverse() ^ b.is_reverse()) != (ra ^ rb):
+            return f"section {index + 1} conflicts with the direction of another sewing"
     return None
 
 
@@ -90,11 +96,11 @@ def involved_seams(project, sewing, pieces) -> list:
     keys = {piece_key(piece) for piece in pieces}
     involved = [sewing]
     for other in project.sewings:  # loop: one seam per compare
-        if other is sewing:
+        if other == sewing:
             continue
         for side in (other.side1, other.side2):
             try:
-                walked = [entry[0] for entry in side_pieces(side)]
+                walked = [entry[0] for entry in side_sections(side)]
             except ValueError:
                 continue
             if any(piece_key(piece) in keys for piece in walked):
@@ -118,7 +124,7 @@ def check_sewings(project) -> list:
         seam_pieces = []
         for side in (sewing.side1, sewing.side2):
             try:
-                walked = [entry[0] for entry in side_pieces(side)]
+                walked = [entry[0] for entry in side_sections(side)]
             except ValueError:
                 continue
             seam_pieces.extend(walked)
@@ -129,7 +135,7 @@ def check_sewings(project) -> list:
         for entry in involved_seams(project, sewing, seam_pieces):
             if entry.global_uuid in flagged:
                 continue
-            flagged[entry.global_uuid] = (entry, reason if entry is sewing
+            flagged[entry.global_uuid] = (entry, reason if entry == sewing
                                           else f"it shares a run with a seam that cannot be "
                                                f"paired ({reason})")
 

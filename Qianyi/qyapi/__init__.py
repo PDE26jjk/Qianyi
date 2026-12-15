@@ -48,7 +48,7 @@ Undo: ``transaction(message, push=True)``.
 Projects: ``qyapi.projects.list()``, ``active()``, ``create()``, ``activate()``,
 ``rename()``, ``remove()``, ``fabrics()``, ``fabric(name)``.
 Patterns: ``qyapi.patterns.list()``, ``get()``, ``points()``, ``create()``,
-``set_point()``, ``add_point()``, ``remove_point()``, ``set_handle()``,
+``symmetry()``, ``set_point()``, ``add_point()``, ``remove_point()``, ``set_handle()``,
 ``add_spline_point()``, ``remove_spline_point()``, ``add_internal_line()``,
 ``remove_internal_line()``, ``transform()``, ``copy()``, ``detach()``,
 ``remove()``, ``validate()``, ``fabrics()``, ``assign_fabric()``. ``fabrics()``
@@ -56,7 +56,7 @@ here answers with names only; ``projects.fabrics()`` is the same list with each
 fabric's properties.
 Sewings: ``qyapi.sewings.list()``, ``of()``, ``sew()``, ``sew_at()``,
 ``set_color()``, ``remove()``, ``add_span()``, ``remove_span()``,
-``move_span()``.
+``move_span()``, ``mirror()``.
 Generators: ``qyapi.generators.list()``, ``get()``, ``create()``,
 ``set_params()``, ``rebuild()``, ``detach()``, ``remove()``.
 Components: ``qyapi.components.list()``, ``info()``, ``build()``, ``reload()``.
@@ -142,6 +142,8 @@ _ENTRY_POINTS = (
      "a closed counter-clockwise pattern from points in millimetres",
      "points: [[x, y], ...] (mm), granularity_mm: float, fabric: name (str), "
      "allow_crossing: bool"),
+    ("patterns.symmetry(name, axis, side=None, project=None)", "reflect one half of a complete Sketch",
+     "X: TOP or BOTTOM, Y: LEFT or RIGHT in editor space. OFF keeps the full outline."),
     ("patterns.set_point(name, index, xy, allow_crossing=False)", "move one vertex",
      "index: vertex index (int), xy: [x, y] (mm), allow_crossing: bool"),
     ("patterns.add_point(name, edge, xy, allow_crossing=False)",
@@ -183,6 +185,8 @@ _ENTRY_POINTS = (
      "no arguments"),
     ("patterns.assign_fabric(name, fabric)", "give a pattern a fabric",
      "fabric: name (str)"),
+    ("sewings.mirror(index, project=None)", "add a reflected seam on two symmetric patterns",
+     "index: zero-based sewing index. Both sides must have distinct counterparts."),
     ("sewings.list()", "every seam with both sides, colour and stitch count",
      "no arguments"),
     ("sewings.of(pattern)", "the seams that touch one pattern",

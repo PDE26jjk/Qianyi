@@ -1,7 +1,17 @@
+import math
 from typing import List, Optional, Tuple
 
 from .. import global_data
 from ..utilities.console import console
+
+
+def sample_segments(length, granularity):
+    """Round up mesh steps, allowing for float32 noise at an integer boundary."""
+    steps = float(length) / float(granularity)
+    nearest = round(steps)
+    if math.isclose(steps, nearest, rel_tol=1e-6, abs_tol=1e-5):
+        return max(nearest, 1)
+    return max(math.ceil(steps), 1)
 
 
 class DirSection:
@@ -171,6 +181,10 @@ class Section:
                     its_kept_sec = tail if opposite else head
                     its_new_sec = head if opposite else tail
                     sec.section = its_kept_sec
+                    # In reverse the new tail stays in the old group. It must
+                    # propagate any later cut back to all the original partners.
+                    its_kept_sec.link_map_id = self.link_map_id
+                    its_kept_sec.link_run = Section.link_run
                     its_new_sec.link_map_id = new_sec.link_map_id
                     its_new_sec.link_run = Section.link_run
                     new_link_sections.append(DirSection(its_new_sec, opposite))
@@ -276,16 +290,11 @@ class Section:
         else:
             if mine is theirs:
                 raise ValueError("Sewing overlap!!!")
-            all_sections = mine + theirs
-            im_reverse = self.is_reverse()
-            for sec in all_sections:
-                sec.section.count = 0
-            for sec in all_sections:
-                sec.section.count += 1
-            for sec in all_sections:
-                if sec.section.count > 1:
-                    raise ValueError("Sewing overlap!!!")
-            reverse ^= im_reverse
+            if len({entry.section for entry in mine + theirs}) != len(mine) + len(theirs):
+                raise ValueError("Sewing overlap!!!")
+            # Directions are relative to each group's representative. Either
+            # end of the joining seam may run against its representative.
+            reverse ^= self.is_reverse() ^ other.is_reverse()
             for sec in theirs:
                 sec.section.link_map_id = self.link_map_id
                 sec.section.link_run = Section.link_run

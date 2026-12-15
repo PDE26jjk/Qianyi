@@ -196,13 +196,12 @@ def resolve_sketch(element):
     removal left behind reads back as a default (uuid -1) or as whatever item
     shifted onto it, and neither may pass for the Sketch the element lives in.
     """
-    cached = element.sketch_temp
-    if cached is not None:
-        try:
-            if cached.global_uuid == element.sketch_uuid:
-                return cached
-        except Exception:
-            pass
+    if element.sketch_temp is not None:
+        # Growing the RNA collection may relocate a Sketch while its old
+        # wrapper still reports the same UUID. Use the refreshed identity map.
+        live = global_data.get_obj_by_uuid(element.sketch_uuid, check_uuid=False)
+        if live is not None:
+            return live
         element.sketch_temp = None
         element.sketch_uuid = -1
     try:

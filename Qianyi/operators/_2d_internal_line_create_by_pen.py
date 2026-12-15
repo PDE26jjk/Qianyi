@@ -112,6 +112,16 @@ class NODE_OT_internal_line_create_by_pen(Operator2DBase, StateOperator):
                 "h1_type": mc.handle1_type,
                 "h2_type": mc.handle2_type,
             })
+        from ..model import symmetry, symmetry_edits
+        if symmetry.enabled(pattern):
+            try:
+                side = symmetry.axis_of(pattern).sign(segments[0]["p0"])
+                plan, _ = symmetry_edits.add_lines(pattern, [(segments, state.circle, False)], side)
+                plan.commit()
+            except symmetry.GeometryRefused as error:
+                self.report({'WARNING'}, str(error))
+                self.return_state = ReturnState.CANCELLED
+            return
         pattern.add_internal_line(segments, is_loop=state.circle)
         # One Sketch serves the whole instance chain, so the line is one edit
         # for every member: the Sketch builds each of their meshes.

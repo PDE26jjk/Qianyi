@@ -118,6 +118,9 @@ class NODE_OT_add_spline_point(Operator2DBase):
 
         draw_manager.clear()
         insert_at_final = max(0, min(len(edge.spline_points), insert_at - 1))
+        if pattern.sketch.symmetry_axis != 'OFF':
+            from ._2d_symmetry import insert
+            return insert(self, pattern, edge, add_point_pos, insert_at_final)
         # One Sketch per instance chain: the control point is written once. This
         # pattern meshes from it now; the other readers were marked by the write.
         e = owner.edges[edge_index]

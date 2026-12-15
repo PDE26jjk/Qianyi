@@ -13,6 +13,44 @@ from . import _address as address
 from .errors import QyapiError
 from ..model.pattern import VALIDITY_INVALID
 from ..model.pattern_mesh import mirror_pattern_uv
+from ..model import symmetry as sym, symmetry_edits as edits
+
+
+def _symmetric_write(pattern, action, make):
+    """Publish one validated candidate as a single script write."""
+    try:
+        plan = make()
+        result = plan.commit()
+    except sym.GeometryRefused as error:
+        raise QyapiError(error.reason, error.hints) from error
+    address.write_done(f"{action} on {pattern.name}")
+    entry = _edit_result(pattern, action)
+    entry.update(result)
+    entry["dropped_spans"] = len(result["lost_spans"])
+    return address.jsonify(entry)
+
+
+def symmetry(name, axis, side=None, project=None):
+    """Enable X (top/bottom), Y (left/right), or turn symmetry OFF."""
+    pattern = address.pattern_or_refuse(address.project_or_refuse(project), name)
+    axis = str(axis).upper()
+    if axis == 'OFF':
+        if sym.enabled(pattern):
+            try:
+                sym.check_lock(pattern)
+            except sym.GeometryRefused as exc:
+                raise QyapiError(exc.reason, exc.hints) from exc
+            pattern.sketch.symmetry_axis = 'OFF'
+            address.write_done(f"disable symmetry on {name}")
+        return address.jsonify(_edit_result(pattern, "symmetry"))
+    valid = {'X': ('BOTTOM', 'TOP'), 'Y': ('LEFT', 'RIGHT')}
+    choice = str(side).upper()
+    if axis not in valid or choice not in valid[axis]:
+        raise QyapiError("Choose X with TOP/BOTTOM or Y with LEFT/RIGHT")
+    sign = 1 if choice == valid[axis][1] else -1
+    if axis == 'Y' and pattern.is_mirror:
+        sign *= -1
+    return _symmetric_write(pattern, "symmetry", lambda: sym.Plan(pattern, axis).rebuild(sign))
 
 
 def list(project=None):  # noqa: A001 - the surface's name for this call
@@ -100,6 +138,10 @@ def set_point(name, index, xy, allow_crossing=False, project=None):
     pattern = address.pattern_or_refuse(project, name)
     index = _vertex_index(pattern, index)
     point = address.clean_point(xy, "the new position")
+    if sym.enabled(pattern):
+        v = pattern.vertices[index]
+        return _symmetric_write(pattern, "set_point", lambda: edits.move(
+            pattern, [v.global_uuid], np.asarray(point) - v.co[:], 0))
     previous = _vertex_co(pattern, index)
     members = _chain_members(pattern)
     if not allow_crossing:
@@ -123,6 +165,9 @@ def add_point(name, edge, xy, allow_crossing=False, project=None):
                          ("only a straight edge can take a new point",
                           "make it straight first, or move one of its ends"))
     point = address.clean_point(xy, "the new point")
+    if sym.enabled(pattern):
+        return _symmetric_write(pattern, "add_point", lambda: edits.on_edge(
+            pattern, edge_object.global_uuid, np.asarray(point))[0])
     members = _chain_members(pattern)
     boundary = _boundary_points(pattern)
     boundary.insert(edge_index + 1, point)
@@ -143,6 +188,9 @@ def remove_point(name, index, allow_crossing=False, project=None):
     project = address.project_or_refuse(project)
     pattern = address.pattern_or_refuse(project, name)
     index = _vertex_index(pattern, index)
+    if sym.enabled(pattern):
+        return _symmetric_write(pattern, "remove_point", lambda: edits.remove_points(
+            pattern, [pattern.vertices[index].global_uuid]))
     if len(pattern.edges) - 1 < 3:
         raise QyapiError(f"{pattern.name!r} would be left with fewer than three edges")
     previous_edge, next_edge, previous_index, next_index = _edges_at_vertex(pattern, index)
@@ -186,6 +234,9 @@ def set_handle(name, edge, which, xy=None, type=None, allow_crossing=False,
     if type is not None and type not in ("VECTOR", "FREE", "ALIGNED"):
         raise QyapiError(f"unknown handle type {type!r}",
                          ("types: VECTOR (straight), FREE, ALIGNED",))
+    if sym.enabled(pattern):
+        return _symmetric_write(pattern, "set_handle", lambda: edits.on_edge(
+            pattern, edge_object.global_uuid, point, which=which, kind=type)[0])
     members = _chain_members(pattern)
 
     def write(member):
@@ -223,6 +274,9 @@ def add_spline_point(name, edge, xy, allow_crossing=False, project=None):
     pattern = address.pattern_or_refuse(project, name)
     edge_object, edge_index = address.edge_or_refuse(pattern, edge)
     point = address.clean_point(xy, "the control point")
+    if sym.enabled(pattern):
+        return _symmetric_write(pattern, "add_spline_point", lambda: edits.on_edge(
+            pattern, edge_object.global_uuid, point, spline=True)[0])
     members = _chain_members(pattern)
     _write_all(members, lambda member: _add_spline_point(member, edge_index, point))
     error = _finish(project, pattern, members,
@@ -243,6 +297,9 @@ def remove_spline_point(name, edge, index, allow_crossing=False, project=None):
                          (f"index {index} is out of range",))
     previous = (float(edge_object.spline_points[index].co[0]),
                 float(edge_object.spline_points[index].co[1]))
+    if sym.enabled(pattern):
+        return _symmetric_write(pattern, "remove_spline_point", lambda: edits.on_edge(
+            pattern, edge_object.global_uuid, remove=index)[0])
     members = _chain_members(pattern)
     _write_all(members, lambda member: _drop_spline_point(member, edge_index, index))
     error = _finish(project, pattern, members,
@@ -276,6 +333,9 @@ def add_internal_line(name, points, is_hole=False, closed=False, project=None):
     if address.degenerate_pair(values, pattern.granularity) is not None:
         raise QyapiError("that internal line has two points on top of each other",
                          ("move them apart",))
+    if sym.enabled(pattern):
+        return _symmetric_write(pattern, "add_internal_line", lambda: edits.add_lines(
+            pattern, [(segments, bool(closed), bool(is_hole))])[0])
     members = _chain_members(pattern)
 
     def write(member):
@@ -302,6 +362,8 @@ def remove_internal_line(name, index, project=None):
                          f"internal lines",
                          (f"index {index} is out of range",))
     members = _chain_members(pattern)
+    if sym.enabled(pattern):
+        return _symmetric_write(pattern, "remove_internal_line", lambda: edits.remove_line(pattern, index))
     removed = {edge.global_uuid for edge in pattern.internal_lines[index].edges}
     _write_all(members, lambda member: _drop_internal_line(member, index))
     dropped = project.drop_spans_on_edges(removed)
@@ -451,6 +513,8 @@ def _summary(pattern, position):
         # pattern's own derived state. A chain reports one Sketch and one entry
         # per member.
         "sketch": sketch.name if sketch is not None else None,
+        "symmetry_axis": sketch.symmetry_axis if sketch else 'OFF',
+        "symmetry_offset_mm": sketch.symmetry_offset if sketch and sketch.symmetry_axis != 'OFF' else None,
         "vertices": len(pattern.vertices),
         "edges": len(pattern.edges),
         "internal_lines": len(pattern.internal_lines),

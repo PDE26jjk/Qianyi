@@ -274,6 +274,9 @@ class NODE_OT_elements_delete(Operator2DBase):
             for pattern in pattern_set:
                 by_sketch.setdefault(int(pattern.sketch_uuid), pattern)
             pattern_set = set(by_sketch.values())
+            if any(p.sketch.symmetry_axis != 'OFF' for p in pattern_set):
+                from ._2d_symmetry import delete_or_merge
+                return delete_or_merge(self, context, project, pattern_set, objs)
             for candidate in pattern_set:
                 if refuse_generated_edit(self, project, candidate):
                     return {"CANCELLED"}

@@ -50,6 +50,11 @@ class NODE_OT_qmyi_context_menu(Operator):
                 layout.operator(Operators.PatternCopyInstance, text="copy instance")
                 layout.operator(Operators.PatternCopyInstance,
                                 text="copy instance mirror").mirror = True
+                layout.separator()
+                layout.operator_context = 'INVOKE_DEFAULT'
+                layout.operator("qmyi.pattern_symmetry", text="Symmetry X (Top / Bottom)").axis = 'X'
+                layout.operator("qmyi.pattern_symmetry", text="Symmetry Y (Left / Right)").axis = 'Y'
+                layout.operator("qmyi.pattern_symmetry", text="Disable Symmetry").axis = 'OFF'
             if qmyi.edit_mode == "EDGE":
                 layout.label(text="edge",)
                 # Named explicitly: the operator asks for Blender's redo panel
@@ -74,6 +79,7 @@ class NODE_OT_qmyi_context_menu(Operator):
                 # The halves the selection names, or the half under the pointer:
                 # a right click on a half is enough to turn it round.
                 layout.operator(Operators.SewingReverse2D, text="reverse the half")
+                layout.operator("qmyi.mirror_seam", text="Mirror Sewing")
 
         # if not element:
         #     bpy.ops.wm.call_menu(name="NODE_MT_selected_menu")

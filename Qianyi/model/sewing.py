@@ -1,28 +1,27 @@
-import math
 from typing import List
 
 import numpy as np
-from bpy.props import EnumProperty, FloatProperty, PointerProperty, IntProperty, CollectionProperty, \
+from bpy.props import FloatProperty, IntProperty, CollectionProperty, \
     FloatVectorProperty, BoolProperty
 from bpy.types import PropertyGroup
 from bpy.utils import register_classes_factory
 
-from .internal_line import InternalLine
 from ..utilities.console import console
 from ..utilities.geometric_operation import split_polyline
 from .. import global_data
 from .model_data import ModelData, define_temp_prop, Selectable
-from .geometry import Edge2D, Section
+from .geometry import Edge2D
+from .section import Section, sample_segments
+from .sewing_geometry import run_is_loop, run_length, span_run
 
-
-# LineType = [
-#     ("EDGE", "Edge", "", 1),
-#     ("INTERNAL_LINE", "InternalLine", "", 2),
-# ]
 
 # How many pieces one span's walk may visit before it counts as a loop. A walk
 # runs over the pieces of one chain, and no pattern has this many.
 MAX_WALK_PIECES = 10000
+
+# Normalized progress inherits float32 span positions. Use the same margin
+# when comparing cuts and when looking ahead to the next cut.
+PROGRESS_EPS = 1e-6
 
 
 class SewingSpan(PropertyGroup):
@@ -258,11 +257,8 @@ class Sewing(PropertyGroup, ModelData, Selectable):
     def get_stitch_data(self):
         """This seam's payload entry: its two patterns and its stitch pairs.
 
-        Each side is walked span by span and the two walks are zipped: pair k is
-        the k-th vertex of side 1 against the k-th of side 2. The two walks have
-        to take the same number of samples - that is what the guard checks - and
-        a seam whose walks disagree is reported here rather than zipped into a
-        ragged array.
+        Matching sections have the same number of steps. At a break between
+        runs, two endpoints may both meet a single point on the other side.
         """
         ss1 = self.side1
         ss2 = self.side2
@@ -291,8 +287,7 @@ class Sewing(PropertyGroup, ModelData, Selectable):
         # The sides are paired by the pieces the linking run left: a piece of one
         # side and the piece of the other it was linked to carry the same stretch
         # of the seam, so their samples are paired in order.
-        stitches = np.asarray(pair_by_sections(side_pieces(ss1), side_pieces(ss2)),
-                              dtype=np.int64)
+        stitches = pair_by_sections(side_pieces(ss1), side_pieces(ss2))
         # A side that runs outside its pattern has no vertices there, so those
         # pairs cannot be stitched. Dropping the same positions on both sides
         # keeps every remaining stitch paired the way it was.
@@ -314,198 +309,108 @@ define_temp_prop(Sewing, "sections2", list)
 define_temp_prop(Sewing, "impacted", False)
 
 
-def piece_vertices(pattern, piece, count):
-    """The mesh vertices the first `count` samples of one piece are.
+def side_sections(side):
+    """Walk directed sections without reading any mesh indices.
 
-    A piece outside the pattern holds no vertex: its samples are the placeholder
-    -1, which the caller drops. The placeholder has to be signed - the index map
-    is unsigned, where -1 would read back as 4294967295 and pass for a vertex.
-    """
-    if piece.outsize or piece.mesh_start_point < 0:
-        return np.full(int(count), -1, dtype=np.int64)
-    index_map = pattern.mesh_edge_index_map
-    chunk = index_map[piece.mesh_start_point: piece.mesh_start_point + int(count)]
-    if int(count) - len(chunk) == 1:
-        chunk = np.append(chunk, index_map[0])
-    if int(count) != len(chunk):
-        raise IndexError("Something went wrong")
-    return chunk.astype(np.int64, copy=False)
-
-
-def side_pieces(side):
-    """One side's pieces, in the order it is stitched, with what each one holds.
-
-    Returns a list of ``(piece, samples, head, tail, ends_run, run_index,
-    far_first)``: the piece's own vertices in stitching order, the vertex the
-    walk enters the piece at and the vertex it leaves it at, whether this is
-    where one of the side's drawn runs ends - which is a sample of its own -
-    which of the side's runs the piece belongs to, and whether that sample comes
-    before the piece's own samples in the stitch order (a run walked backwards
-    starts at its far end). The pieces come from each pattern's own copy of the
-    section stage, so they are the pieces the linking run cut and paired.
+    The guard uses this before mesh offsets exist. At each run boundary the
+    next run can start elsewhere on the same pattern or change direction.
     """
     pattern = side.pattern
     if pattern is None:
-        raise ValueError("a sewing side runs on a pattern that is no longer in "
-                         "the scene, so it has no pattern to stitch")
-    spans = list(side.spans)
-    if not spans:
-        raise ValueError("a sewing side holds no span, so it has nothing to stitch")
+        raise ValueError("a sewing side has no pattern")
+    if not side.spans:
+        raise ValueError("a sewing side holds no span")
+    for run, span in enumerate(side.spans):
+        reverse = bool(span.reverse)
+        start = pattern.boundary_section(span.line1, span.pos1, reverse)
+        end = pattern.boundary_section(span.line2, span.pos2, reverse)
+        pieces = walk_pieces(start, end, reverse)
+        for index, piece in enumerate(pieces):
+            yield piece, reverse, run, index == len(pieces) - 1
+
+
+def side_pieces(side):
+    """Read samples in sewing order, including the head and excluding the tail.
+
+    Reverse the *closed* interval first. Reversing only the half-open slice
+    would give the junction to the previous piece and shift all following
+    stitches by one. The last field of the diagnostic tuple (far end first)
+    is now always false because both directions finish at the tail.
+    """
+    pattern = side.pattern
     out = []
-    for run_index, span in enumerate(spans):  # loop: one drawn run of this side per step
-        start = pattern.boundary_section(span.line1, span.pos1, span.reverse)
-        end = pattern.boundary_section(span.line2, span.pos2, span.reverse)
-        if start is None and span.reverse:
-            # A walk against the chain has nothing to stand on at its start:
-            # nothing lies below the chain's own start. Its stop may be there -
-            # `end is None` is how a run that ends at the chain's start reads -
-            # which is why only the start is refused.
-            raise ValueError(
-                f"a reversed sewing span at {span.pos1:.4f} -> {span.pos2:.4f} runs "
-                f"past the start of its chain: pos1 has to be its far end")
-        pieces = walk_pieces(start, end, span.reverse)
-        far_end = 0 if span.reverse else len(pieces) - 1
-        for position, piece in enumerate(pieces):
-            # loop: one piece of that run per step
-            seg = max(int(piece.seg), 1)
-            samples = piece_vertices(pattern, piece, seg)
-            beyond = piece_vertices(pattern, piece, seg + 1)
-            up = int(beyond[-1]) if len(beyond) == seg + 1 else -1
-            if position == far_end and piece.mesh_end_point != -1:
-                # The far end of a walk is read one sample above the piece that
-                # ends it; on the piece that wraps the pattern's sample array
-                # that read lands on the first sample of the next curve, where
-                # the pattern recorded its own first sample instead.
-                up = int(pattern.mesh_edge_index_map[piece.mesh_end_point])
-            down = int(samples[0]) if len(samples) else -1
-            if span.reverse:
-                # A reversed walk enters its piece from the top of the chain and
-                # leaves at the bottom, and its samples run the other way.
-                samples = samples[::-1]
-                head, tail = up, down
-            else:
-                head, tail = down, up
-            out.append((piece, samples, head, tail, position == far_end, run_index,
-                        bool(span.reverse) and position == far_end))
+    for piece, reverse, run, ends_run in side_sections(side):
+        seg = int(piece.seg)
+        if seg < 1:
+            raise ValueError("a sewing section has not been sampled")
+        start = piece.mesh_start_point
+        if piece.outsize or start < 0:
+            # Preserve alignment until both sides of a clipped run are paired.
+            points = np.full(seg + 1, -1, dtype=np.int64)
+        else:
+            indices = pattern.mesh_edge_index_map
+            end = start + seg
+            points = np.empty(seg + 1, dtype=np.int64)
+            points[:-1] = indices[start:end]
+            # A closed chain wraps to its own start, even mid-span and even
+            # when the next entry in the map belongs to an internal line.
+            points[-1] = indices[piece.mesh_end_point if piece.mesh_end_point >= 0 else end]
+        if reverse:
+            points = points[::-1]
+        out.append((piece, points[:-1], int(points[0]), int(points[-1]), ends_run, run, False))
     return out
 
 
 def pair_by_sections(first, second):
-    """The stitch pairs: the samples of the linked pieces, paired in order.
+    """Pair corresponding material points, preserving both ends of a gap.
 
-    Both sides' pieces are the linked pairs the merge left, in the order the seam
-    stitches them, so the two lists are walked together: a piece of one side and
-    the piece of the other it was linked to cover the same stretch of the seam,
-    and their samples are paired from the start of that stretch to its end.
-    Nothing is divided and no progress is computed - the correspondence IS the
-    linked sections, which is where the proportional cutting already happened.
-
-    A piece a drawn run ends at carries the run's own end as a sample, and it is
-    paired with the other side's end of the same piece: that is the point the two
-    runs' ends meet. Where one side's two runs meet one point of the other, both
-    those samples are paired with it: the end the piece before the boundary
-    reached is joined to the point the piece after it begins at, and that piece's
-    own first vertex is joined to the same point as it is walked. Where the two
-    facing ends are one vertex - the runs meet at it - the pair is made twice and
-    is dropped when it stands next to itself, because one vertex meeting one
-    vertex is one stitch however many runs brought it there. A loop repeats its
-    opening pair at its close, and that one is not next to itself, so it stays.
+    At a continuous join the previous tails and the next heads are the same
+    pair. At a break one or both vertices differ, so keep both pairs. Only
+    adjacent duplicates collapse, preserving the closing stitch of a loop.
     """
     if len(first) != len(second):
-        raise ValueError(
-            f"the two sides have {len(first)} and {len(second)} pieces to stitch, "
-            f"so the linking run did not pair them")
-    # Each piece's vertices, in the order the seam runs through it, so the walk
-    # below pairs them and can reach back across a boundary.
-    ours = [piece_run(entry[1], entry[2], entry[3], entry[4], entry[6])
-            for entry in first]
-    theirs = [piece_run(entry[1], entry[2], entry[3], entry[4], entry[6])
-              for entry in second]
-    pairs = []
-    last = None
-
-    def add(pair) -> None:
-        """Keep a pair unless it is the one just made."""
-        nonlocal last
-        if pair != last:
-            pairs.append(pair)
-        last = pair
-
-    # Both lists are in the order the seam stitches them - each side's walk runs
-    # from the seam's start to its end, whichever way round its chain runs - and
-    # the merge cut the two sides into pieces that correspond, so the pieces of
-    # one list are the partners of the pieces of the other, in order.
-    for index in range(len(ours)):
-        if index > 0:
-            # The boundary between the two pieces. Where our side's two runs meet
-            # there and the other side's fabric runs on through it, the other side
-            # has one point at that place and we have two ends: the end the piece
-            # before reached is joined to the point the piece after begins at, and
-            # that piece's own first vertex is joined to the same point when it is
-            # walked. The two runs of one side meeting one point of the other is
-            # what the seam is; nothing is left unstitched on either side.
-            our_junction = first[index - 1][5] != first[index][5]
-            their_junction = second[index - 1][5] != second[index][5]
-            if our_junction and not their_junction and len(ours[index - 1]):
-                add((int(ours[index - 1][-1]), int(theirs[index][0])))
-            elif their_junction and not our_junction and len(theirs[index - 1]):
-                add((int(ours[index][0]), int(theirs[index - 1][-1])))
-        ours_here, theirs_here = ours[index], theirs[index]
-        # The two runs are the same stretch of the seam, from its start to its end
-        # and one sample apart, so they pair sample by sample. One of them can be
-        # one vertex longer: a run that ends here carries its own end, while the
-        # other side's run carries the same place as its next piece's first
-        # vertex. That last vertex is what the longer run's own end meets.
-        for offset in range(min(len(ours_here), len(theirs_here))):
-            add((int(ours_here[offset]), int(theirs_here[offset])))
-        if len(ours_here) > len(theirs_here):
-            pair = (int(ours_here[-1]), int(second[index][3]))
-        elif len(theirs_here) > len(ours_here):
-            pair = (int(first[index][3]), int(theirs_here[-1]))
-        else:
-            pair = None
-        if pair is not None:
-            add(pair)
-    return pairs
-
-
-def piece_run(samples, head, tail, ends_run, far_first):
-    """One piece's vertices, in the order the seam runs through it.
-
-    The piece's own samples, with the vertex at the run's own end added at the
-    end - or at the start, when the run is walked backwards, because then the
-    walk reaches the run's end first. A piece that does not end a run holds its
-    own samples alone: the vertex at either side of it is the sample the piece
-    next to it carries.
-    """
-    if not ends_run:
-        return samples
-    if far_first:
-        return np.concatenate((np.asarray([head], dtype=np.int64), samples))
-    return np.concatenate((samples, np.asarray([tail], dtype=np.int64)))
+        raise ValueError(f"the two sides have {len(first)} and {len(second)} pieces to stitch, "
+                         "so the linking run did not pair them")
+    count = sum(len(entry[1]) + 1 for entry in first)
+    pairs = np.empty((count, 2), dtype=np.int64)
+    start = 0
+    for left, right in zip(first, second):
+        a, b = left[1], right[1]
+        if len(a) != len(b):
+            raise ValueError(f"linked sections have different sample counts ({len(a)} and {len(b)})")
+        end = start + len(a)
+        pairs[start:end, 0] = a
+        pairs[start:end, 1] = b
+        pairs[end] = left[3], right[3]
+        start = end + 1
+    if count < 2:
+        return pairs
+    repeated = ((pairs[1:, 0] == pairs[:-1, 0]) & (pairs[1:, 1] == pairs[:-1, 1]))
+    if not repeated.any():
+        return pairs
+    keep = np.empty(count, dtype=bool)
+    keep[0] = True
+    keep[1:] = ~repeated
+    return pairs[keep]
 
 
 def walk_pieces(start_section, end_section, reverse):
     """The pieces one run visits, in the order the walk visits them.
 
-    A walk stops at `end_section` without visiting it; a run whose two ends are
-    the same piece visits that one piece and steps off it, which is how a loop
-    or a span inside a single edge is walked.
+    A walk stops before `end_section`. Coincident boundaries on a closed
+    chain require one complete turn before reaching the stop again.
     """
+    if start_section is None:
+        raise ValueError("a sewing span cannot start past the end of its chain")
     pieces = []
     section = start_section
-    if section is end_section:
-        pieces.append(section)
-        section = section.prev if reverse else section.next
-    count = 0
-    while section is not end_section:
+    while not pieces or section is not end_section:
         if section is None:
             raise ValueError("a sewing span runs past the end of its chain")
         pieces.append(section)
         section = section.prev if reverse else section.next
-        count += 1
-        if count > MAX_WALK_PIECES:
-            raise ValueError("sewing side in different pattern!!")
+        if len(pieces) > MAX_WALK_PIECES:
+            raise ValueError("a sewing span did not reach the end of its chain")
     return pieces
 
 
@@ -532,6 +437,12 @@ def span_pieces(pattern, span):
     reverse = bool(span.reverse)
     sec_start = pattern.find_or_add_section(line1, span.pos1)
     sec_end = pattern.find_or_add_section(line2, span.pos2)
+    if sec_start is sec_end and sec_start is not None:
+        # A short interval snapped to one boundary is not a full turn.
+        # Preserve deliberate whole loops and near-complete directed walks.
+        run, _, travel = span_run(span)
+        if not run_is_loop(run) or abs(travel) < run_length(run) / 2:
+            raise ValueError("the sewing endpoints are too close to form a section")
     if not reverse:
         if sec_start is None:
             raise ValueError(
@@ -697,12 +608,15 @@ def link_sewings(sewings, link_sections):
             # would otherwise cover different progress and the rest of the merge
             # would stay one piece behind, leaving pieces unlinked (their `seg`
             # stays -1 and the two sides end up with different stitch counts).
-            close = abs(float(scans1[i]) - float(scans2[j])) <= tolerance
-            if close:
-                if float(scans1[i]) < float(scans2[j]):
-                    close = i + 1 >= n1 or float(scans1[i + 1]) > float(scans2[j])
-                else:
-                    close = j + 1 >= n2 or float(scans2[j + 1]) > float(scans1[i])
+            delta = scans1[i] - scans2[j]
+            close = abs(delta) <= tolerance + PROGRESS_EPS
+            if i + 1 == n1 or j + 1 == n2:
+                # A terminal boundary can only meet the other terminal.
+                close = i + 1 == n1 and j + 1 == n2
+            elif close and delta < -PROGRESS_EPS:
+                close = scans1[i + 1] > scans2[j] + PROGRESS_EPS
+            elif close and delta > PROGRESS_EPS:
+                close = scans2[j + 1] > scans1[i] + PROGRESS_EPS
             if close:
                 sections1[i].link_to(sections2[j], dirs1[i] ^ dirs2[j])
                 i += 1
@@ -762,7 +676,7 @@ def link_sewings(sewings, link_sections):
         max_seg = -1
         for sec in sections:
             granularity = section_pattern(sec).granularity
-            seg = max(math.ceil(sec.absolute_length() / granularity), 1)
+            seg = sample_segments(sec.absolute_length(), granularity)
             max_seg = max(max_seg, seg)
         for sec in sections:
             if sec.seg != max_seg:
@@ -794,7 +708,7 @@ def calc_sewing_span_edges(span):
 
     A closed chain - a pattern's outline, or an internal line drawn as a loop - is
     a ring: the walk steps over its ends, and a span may wrap all the way round it
-    (the `crazy_loop` case below). An open internal line has two ends, so a side
+    when both ends coincide. An open internal line has two ends, so a side
     that would have to leave the chain is refused here instead of wrapping onto
     the other end of the line.
     """
@@ -804,13 +718,13 @@ def calc_sewing_span_edges(span):
     closed = bool(getattr(parent, "is_loop", True))
     e_i = e1_i
     edges: List[Edge2D] = [chain_edges[e_i]]
-    crazy_loop = e1_i == e2_i and (span.pos1 > span.pos2) ^ span.reverse
+    wraps = e1_i == e2_i and (span.pos1 <= span.pos2 if span.reverse else span.pos1 >= span.pos2)
     step = -1 if span.reverse else 1
-    if crazy_loop and not closed:
+    if wraps and not closed:
         raise ValueError("a sewing side cannot wrap an open internal line")
-    if crazy_loop:
+    if wraps:
         e_i = (e_i + step) % len(chain_edges)
-        edges.append(chain_edges[e1_i])
+        edges.append(chain_edges[e_i])
     while e_i != e2_i:
         if not closed and not 0 <= e_i + step < len(chain_edges):
             raise ValueError("a sewing side runs past the end of an internal line")

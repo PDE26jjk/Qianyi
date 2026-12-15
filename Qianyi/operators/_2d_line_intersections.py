@@ -159,6 +159,9 @@ def split_at_intersections(pattern, lines) -> dict:
     instead of adding another.
     """
     plan = plan_intersections(pattern, lines)
+    if plan and pattern.sketch.symmetry_axis != 'OFF':
+        from ..model.symmetry_edits import intersections
+        return intersections(pattern, plan)
     if not plan:
         raise GeometryRefused(
             "these lines cross nothing",

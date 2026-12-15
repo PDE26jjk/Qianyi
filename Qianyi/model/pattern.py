@@ -1,5 +1,4 @@
 import time
-import math
 from collections import defaultdict, deque
 
 import bpy
@@ -15,7 +14,7 @@ from ..utilities.report import report_error
 from ..utilities.coords_transform import create_2d_matrix, create_2d_matrix_invert
 from .geometry import Vertex2D, Edge2D
 from .internal_line import InternalLine
-from .section import Section
+from .section import Section, sample_segments
 from ..utilities.node_tree import get_all_node_tree
 from .. import global_data
 from ..utilities.cubic_spline import cubic_spline_2d_numpy
@@ -227,6 +226,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
     # A deferred scale still has to carry the old simulated shape through the same transform.
     pending_scale: FloatProperty(default=1.0, options={'HIDDEN'})
     pending_offset: FloatVectorProperty(size=3, options={'HIDDEN'})
+    pending_basis_angle: FloatProperty(default=0.0, options={'HIDDEN'})
     granularity: FloatProperty(
         name="granularity",
         description="Sampling radius in millimetres. ",
@@ -618,38 +618,22 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         edges = self.edges if key is None else self.internal_lines[key].edges
         edge = edges[index]
         granularity = max(float(self.granularity), 1e-6)
-        min_g = granularity
-        for section in sections:  # loop: one segment count per piece
+        segments = []
+        count = 0
+        for section in sections:
             if section.seg == -1:
-                section.seg = max(math.ceil(section.absolute_length() / granularity), 1)
-            # A piece of no length - the outline cut where an internal line only
-            # touches it - has no step to measure the rest of the edge against.
-            length = section.absolute_length()
-            if length > 0.0:
-                min_g = min(length / section.seg, min_g)
-        if len(sections) == 1:
-            point_size = sections[0].seg + 1
-            sections[0].start_point = 0
-            points = self._resample_edge_curve(edge, point_size)
-        else:
-            point_size = max(math.ceil(float(edge.length or 0.0) / min_g), 1) + 1
-            temp = self._resample_edge_curve(edge, point_size * 2)
-            segments = []
-            count = 0
-            for section in sections:  # loop: one sample run per piece
-                section.start_point = count
-                count += section.seg
-                segments.append([section.start_pos, section.seg])
-            segments[-1][1] += 1
-            points = resample_polyline(temp, segments, True)
-        self.sample_points[(key, index)] = points
-
-    @staticmethod
-    def _resample_edge_curve(edge, point_size) -> np.ndarray:
-        """`point_size` points at equal arc length along one edge's own curve."""
-        point_size = max(int(point_size), 2)
-        temp_points = edge.generate_render_points(max(point_size * 2, 8))
-        return resample_polyline(temp_points, [(0, point_size)], True)
+                section.seg = sample_segments(section.absolute_length(), granularity)
+            section.start_point = count
+            count += section.seg
+            segments.append([section.start_pos, section.seg])
+        segments[-1][1] += 1
+        # Interpolate the actual requested positions on the same curve that
+        # was measured. Refining the entire edge at the shortest piece's step
+        # would allocate millions of samples for a nearly coincident cut.
+        points = edge.render_points
+        if len(points) > 2 and len(points) < 2 * (count + 1):
+            points = edge.generate_render_points(2 * (count + 1))
+        self.sample_points[(key, index)] = resample_polyline(points, segments, True)
 
     def key_of(self, edge) -> tuple:
         """Where one of the Sketch's edges sits in this pattern: (line or None, index).
@@ -1223,6 +1207,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         self.mesh_pending = False
         self.pending_scale = 1.0
         self.pending_offset = (0.0, 0.0, 0.0)
+        self.pending_basis_angle = 0.0
         if global_data.renderers_enabled:
             from ..gizmos import view3d_overlay
             view3d_overlay.invalidate()

@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from bpy.props import CollectionProperty, IntProperty
+from bpy.props import CollectionProperty, EnumProperty, FloatProperty, IntProperty
 from bpy.types import PropertyGroup
 from bpy.utils import register_classes_factory
 
@@ -49,6 +49,11 @@ MAX_MEASURE_POINTS = 20000
 
 
 class Sketch(PropertyGroup, ModelData, Selectable):
+    symmetry_axis: EnumProperty(name="Symmetry", default='OFF',
+                               items=[('OFF', "Off", "Independent halves"),
+                                      ('X', "X", "Horizontal centerline"),
+                                      ('Y', "Y", "Vertical centerline")])
+    symmetry_offset: FloatProperty(name="Centerline offset", options={'HIDDEN'})
     vertices: CollectionProperty(type=Vertex2D, name="vertices")
     edges: CollectionProperty(type=Edge2D, name="edges")
     internal_lines: CollectionProperty(type=InternalLine, name="internalLines")
@@ -166,6 +171,8 @@ class Sketch(PropertyGroup, ModelData, Selectable):
         reads like the Sketch it came from.
         """
         new: Sketch = self.id_data.add_sketch(owner=owner)
+        new.symmetry_axis = self.symmetry_axis
+        new.symmetry_offset = self.symmetry_offset
         for vertex in self.vertices:  # loop: one point object per point
             new.add_vertex((vertex.co[0], vertex.co[1]))
         for edge in self.edges:  # loop: one edge object per edge

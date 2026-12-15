@@ -14,6 +14,7 @@ modules = [
     "context_menu",
     "ConvertCurveOperator",
     '_2d_pattern_move',
+    '_2d_symmetry',
     '_2d_pattern_rotate',
     '_2d_pattern_scale',
     '_2d_pattern_create_by_pen',

@@ -226,7 +226,7 @@ def sewing_entry(project, sewing, index, section_error=None):
         "sides": [side_entry(sewing, 1), side_entry(sewing, 2)],
         "color": [float(value) for value in sewing.color],
         "stitch_count": None,
-        "stitch_error": section_error,
+        "stitch_error": section_error or sewing.stitch_error or None,
     }
     if section_error is not None:
         return entry

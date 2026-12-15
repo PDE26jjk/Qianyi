@@ -189,6 +189,8 @@ class NODE_OT_pattern_scale(Operator2DBase, StateOperator):
         for p in self.pattern_set:
             # The geometry is one Sketch for the whole chain: it is scaled once
             # here, not once per member (the members share those points).
+            if p.sketch.symmetry_axis != 'OFF':
+                p.sketch.symmetry_offset *= s
             for v in p.vertices:
                 v.co = (v.co[0] * s, v.co[1] * s)
             for e in p.edges:

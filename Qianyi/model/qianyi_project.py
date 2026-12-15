@@ -17,6 +17,16 @@ from .sketch import Sketch
 from ..declarations import Panels
 
 
+def _span_error(pattern, line1, line2):
+    if line1 is None or line2 is None:
+        return "a seam's run names an edge that is no longer in the scene"
+    if pattern is None or line1.sketch != pattern.sketch or line2.sketch != pattern.sketch:
+        return "a sewing run must belong to the pattern of its side"
+    if line1.get_parent() != line2.get_parent():
+        return "a sewing run must stay on one outline or internal line"
+    return None
+
+
 def chain_sample_counts(pattern, key) -> tuple:
     """How many points the edge finder takes from each edge of one chain.
 
@@ -364,7 +374,12 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         return False
 
     def calc_sewings_sections(self, sewings):
-        calc_sewing_sections(sewings)
+        # Component walks return a set. Establish cuts in the same order
+        # during an incremental update and a full project rebuild.
+        if isinstance(sewings, set):
+            sewings = [seam for seam in self.sewings if seam in sewings]
+        if sewings:
+            calc_sewing_sections(sewings)
         check_sewings(self)
 
     def get_default_fabric(self):
@@ -481,33 +496,36 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         if not side1 or not side2:
             self.last_sewing_error = "a seam needs at least one drawn run on each side"
             return None
+
+        def edge_of(line):
+            if isinstance(line, int):
+                return global_data.get_obj_by_uuid(line, check_uuid=False)
+            return line
+
         if pattern1 is None:
-            pattern1 = owner_pattern(side1[0][0])
+            pattern1 = owner_pattern(edge_of(side1[0][0]))
         if pattern2 is None:
-            pattern2 = owner_pattern(side2[0][0])
+            pattern2 = owner_pattern(edge_of(side2[0][0]))
         if pattern1 is None or pattern2 is None:
             self.last_sewing_error = ("a seam needs the pattern of each side, and "
                                       "these edges name none")
             return None
-        sw = self.sewings.add()
-
-        def edge_of(line):
-            """An edge, from the object itself or from the uuid a tool stored."""
-            if line is None or isinstance(line, int):
-                return global_data.get_obj_by_uuid(int(line), check_uuid=False)
-            return line
-
-        for side_object, runs in ((sw.side1, side1), (sw.side2, side2)):
-            # loop: one drawn run per step, written onto the side's collection
+        resolved = []
+        for pattern, runs in ((pattern1, side1), (pattern2, side2)):
+            entries = []
             for run in runs:
                 line1, line2 = edge_of(run[0]), edge_of(run[2])
-                if line1 is None or line2 is None:
-                    sw.forget_identity()
-                    self.sewings.remove(len(self.sewings) - 1)
-                    self.last_sewing_error = ("a seam's run names an edge that is "
-                                              "no longer in the scene")
+                error = _span_error(pattern, line1, line2)
+                if error:
+                    self.last_sewing_error = error
                     return None
-                side_object.add_span(line1, run[1], line2, run[3], run[4])
+                entries.append((line1, run[1], line2, run[3], run[4]))
+            resolved.append(entries)
+        self.last_sewing_error = ""
+        sw = self.sewings.add()
+        for side_object, runs in zip((sw.side1, sw.side2), resolved):
+            for run in runs:
+                side_object.add_span(*run)
         sw.side1.pattern_uuid = pattern1.global_uuid
         sw.side2.pattern_uuid = pattern2.global_uuid
         sw.color = normalize_sewing_color(color)
@@ -524,6 +542,10 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                 console.warning("Failed to add sewing: ", e)
                 sw.forget_identity()
                 self.sewings.remove(len(self.sewings) - 1)
+                self.refresh_collection_uuid(self.sewings)
+                # The linker may have cut existing partners before finding
+                # an overlap. Removing the RNA entry alone leaves those cuts.
+                self.sewings_changed([pattern1, pattern2], mark_pending=False)
                 # Keep the reason: the add-sewing operator used to show
                 # "sewing overlap!" for every failure, which hid a missing
                 # section, a missing edge length and a real overlap behind the
@@ -582,9 +604,11 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         sewing, side_object = self._sewing_side(index, side)
         if sewing is None:
             return {"action": "add", "seam": int(index), "error": self.last_sewing_error}
-        before = self._stitch_count(sewing)
-        side_object.add_span(line1, pos1, line2, pos2, reverse)
-        return self._after_span_change(sewing, before, "add")
+        error = _span_error(side_object.pattern, line1, line2)
+        if error:
+            return {"action": "add", "seam": int(index), "error": error}
+        return self._change_span(sewing, side_object, "add",
+                                 lambda: side_object.add_span(line1, pos1, line2, pos2, reverse))
 
     def move_sewing_span(self, index, side, span_index, offset):
         """Move one drawn run of a side earlier or later in the stitching order."""
@@ -599,25 +623,8 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         if not 0 <= target < len(spans) or target == int(span_index):
             return {"action": "move", "seam": int(index),
                     "error": f"there is no run at {target}"}
-        before = self._stitch_count(sewing)
-        # A collection entry cannot be inserted at a place; the run is copied,
-        # removed and put back, which is the one way RNA moves an item.
-        held = (int(spans[int(span_index)].line1_uuid), float(spans[int(span_index)].pos1),
-                int(spans[int(span_index)].line2_uuid), float(spans[int(span_index)].pos2),
-                bool(spans[int(span_index)].reverse))
-        side_object.spans.remove(int(span_index))
-        moved = side_object.spans.add()
-        moved.line1_uuid, moved.pos1, moved.line2_uuid, moved.pos2, moved.reverse = held
-        for position in range(len(spans) - 1, target, -1):  # loop: RNA moves one item
-            earlier = spans[position - 1]
-            later = spans[position]
-            swap = (later.line1_uuid, later.pos1, later.line2_uuid, later.pos2, later.reverse)
-            later.line1_uuid, later.pos1 = earlier.line1_uuid, earlier.pos1
-            later.line2_uuid, later.pos2 = earlier.line2_uuid, earlier.pos2
-            later.reverse = earlier.reverse
-            earlier.line1_uuid, earlier.pos1, earlier.line2_uuid, earlier.pos2, \
-                earlier.reverse = swap
-        return self._after_span_change(sewing, before, "move")
+        return self._change_span(sewing, side_object, "move",
+                                 lambda: spans.move(int(span_index), target))
 
     def remove_sewing_span(self, index, side, span_index):
         """Drop one drawn run from a side of a seam and re-run its mapping.
@@ -633,9 +640,8 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         if not 0 <= int(span_index) < len(spans):
             return {"action": "remove", "seam": int(index),
                     "error": f"that side has {len(spans)} drawn run(s)"}
-        before = self._stitch_count(sewing)
-        side_object.spans.remove(int(span_index))
-        return self._after_span_change(sewing, before, "remove")
+        return self._change_span(sewing, side_object, "remove",
+                                 lambda: spans.remove(int(span_index)))
 
     def _sewing_side(self, index, side):
         """The seam at `index` and the named side of it, or (None, None)."""
@@ -659,15 +665,22 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         except Exception:
             return None
 
-    def _after_span_change(self, sewing, before, action) -> dict:
-        """Link the seam graph again and report what the mapping does now."""
-        patterns = [pattern for pattern in (sewing.pattern1, sewing.pattern2)
-                    if pattern is not None]
-        self.sewings_changed(patterns)
+    def _change_span(self, sewing, side, action, edit) -> dict:
+        """Relink a single edit or restore the original runs and sampling grid."""
+        patterns = self.sewing_patterns_of(sewing)
+        before = self._stitch_count(sewing)
+        original = [(s.line1_uuid, s.pos1, s.line2_uuid, s.pos2, s.reverse) for s in side.spans]
+        try:
+            edit()
+            self.sewings_changed(patterns)
+        except Exception:
+            side.spans.clear()
+            for data in original:
+                span = side.spans.add()
+                span.line1_uuid, span.pos1, span.line2_uuid, span.pos2, span.reverse = data
+            self.sewings_changed(patterns, mark_pending=False)
+            raise
         after = self._stitch_count(sewing)
-        sewing.need_render_update = True
-        for pattern in patterns:  # loop: the two patterns of one seam, RNA writes
-            pattern.need_sewing_update = True
         return {"action": action, "seam": sewing.get_index(),
                 "spans": [len(sewing.side1.spans), len(sewing.side2.spans)],
                 "stitch_count": after,
@@ -988,7 +1001,7 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                     patterns.append(pattern)
         return patterns
 
-    def sewings_changed(self, patterns=None) -> None:
+    def sewings_changed(self, patterns=None, *, mark_pending=True) -> None:
         """The seam graph changed around `patterns`: link that component again.
 
         Dropping a seam leaves two things behind: the cuts it made on the
@@ -1006,17 +1019,13 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         """
         if patterns is None:
             patterns = self.sewing_patterns()
-        component, involved = [], []
+        component, involved = set(), set()
         for pattern in patterns:  # loop: one changed pattern per walk
-            if pattern is None:
+            if pattern is None or pattern in component:
                 continue
             reached, seams = pattern.get_connected_patterns_and_sewings()
-            for entry in reached:
-                if entry not in component:
-                    component.append(entry)
-            for seam in seams:
-                if seam not in involved:
-                    involved.append(seam)
+            component.update(reached)
+            involved.update(seams)
         # The component is already known. Do not walk the graph once per member.
         if global_data.renderers_enabled:
             from ..gizmos import view3d_overlay
@@ -1024,16 +1033,18 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         for sewing in involved:  # Invalidate each seam's two-dimensional preview.
             sewing.need_render_update = True
         for pattern in component:  # One private copy per pattern.
-            pattern.mark_sections_changed(propagate=False)
+            pattern.need_sections = True
             # The copy has to be in place before the linking run reads it: it is
             # this pattern's own, cloned from the Sketch as the Sketch is now.
             pattern.ensure_sections()
-        if involved:
-            calc_sewing_sections(involved)
-        # The guard walks every seam: it has to see the ones that were flagged
-        # before as well, or a pattern would stay out of the mesh for a seam that
-        # is no longer a problem.
-        check_sewings(self)
+        self.calc_sewings_sections(involved)
+        # Publish pending work only after linking succeeds. A refused edit
+        # restores its previous sections without making the mesh stale.
+        if mark_pending:
+            for pattern in component:
+                pattern.need_render_update = True
+                pattern.mesh_pending = True
+                pattern.need_sewing_update = True
 
     def remove_patterns(self, patterns_to_delete, expand_groups=True):
         if expand_groups:

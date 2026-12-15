@@ -130,13 +130,29 @@ class NODE_OT_curve_fit(Operator2DBase, StateOperator):
         self.updated = True
         manager = global_data.temp_draw_manager
         if manager is not None:
-            manager.set_tool_polyline(self.pattern.view_points(self.samples))
+            from ..model import symmetry, symmetry_edits
+            if symmetry.enabled(self.pattern):
+                from ._2d_symmetry import preview
+                try:
+                    preview([symmetry_edits.curve(self.pattern, self.drag.edge_uuid, form)])
+                except geometry.GeometryRefused:
+                    preview([])
+            else:
+                manager.set_tool_polyline(self.pattern.view_points(self.samples))
         context.area.tag_redraw()
 
     def handle_success(self, context: Context, state: IState):
         if not self.updated:
             # A press that never moved is not a drag.
             self.return_state = ReturnState.CANCELLED
+            return
+        from ..model import symmetry, symmetry_edits
+        if symmetry.enabled(self.pattern):
+            try:
+                symmetry_edits.curve(self.pattern, self.drag.edge_uuid, self.drag.form(self.offset)).commit()
+            except geometry.GeometryRefused as refused:
+                self.report({'WARNING'}, str(refused))
+                self.return_state = ReturnState.CANCELLED
             return
         if not self.crossing_allowed(context):
             self.return_state = ReturnState.CANCELLED
@@ -163,6 +179,7 @@ class NODE_OT_curve_fit(Operator2DBase, StateOperator):
     def fini(self, context: Context):
         manager = global_data.temp_draw_manager
         if manager is not None:
+            manager.symmetry_preview = []
             manager.clear_tool_preview()
             manager.preview_locked = False
         if context.area is not None:

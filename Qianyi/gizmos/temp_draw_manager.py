@@ -100,6 +100,9 @@ def fabric_fill_color(pattern, alpha=0.5):
 class TempDrawManager:
     def __init__(self):
         self.last_edit_mode = None
+        self.symmetry_preview = []
+        self.symmetry_source = []
+        self.symmetry_axis = None
         self.points: List[Point] = []
         self.lines: List[Line] = []
         self.moving_curves: List[MovingCurve] = []
@@ -162,6 +165,9 @@ class TempDrawManager:
         return self.moving_curves[-1]
 
     def clear(self):
+        self.symmetry_preview = []
+        self.symmetry_source = []
+        self.symmetry_axis = None
         self.points.clear()
         self.lines.clear()
         self.moving_curves.clear()
@@ -205,6 +211,7 @@ class TempDrawManager:
 
     def clear_tool_preview(self) -> None:
         """Drop everything a tool drew: its points and its lines."""
+        self.symmetry_preview = []
         self.tool_points = []
         self.tool_lines.clear()
         self.tool_polyline = None
@@ -796,6 +803,14 @@ class TempDrawManager:
             outline_color = INVALID_PATTERN_COLOR if p.is_invalid else line_color
             shader.uniform_float("color", outline_color)
             p.line_renderer.draw_edges(color=outline_color)
+            if p.sketch.symmetry_axis != 'OFF' and self.symmetry_axis is None and len(p.render_points):
+                # The axis is in Sketch space. Use cached draw points, never mesh samples.
+                axis = np.stack((np.min(p.render_points, axis=0), np.max(p.render_points, axis=0)))
+                axis[:, 1 if p.sketch.symmetry_axis == 'X' else 0] = p.sketch.symmetry_offset
+                shader.bind()
+                shader.uniform_float("color", (0.12, 0.85, 0.95, 0.82))
+                pts = np.ascontiguousarray(p.view_points(axis), dtype=np.float32)
+                batch_for_shader(shader, 'LINES', {"pos": pts}).draw(shader)
             if p.is_invalid and p.invalid_point is not None:
                 p.line_renderer.draw_invalid_marker(p.invalid_point)
             for il in p.internal_lines:
@@ -928,6 +943,20 @@ class TempDrawManager:
                 mc.renderer.draw_instances((1, 1, 0, 1), 7, handles=True,
                                            handle_color=(0, 1, 0, 1))
 
+        if self.symmetry_axis is not None or self.symmetry_preview:
+            shader.bind()
+            gpu.state.line_width_set(2.0)
+            if self.symmetry_axis is not None:
+                shader.uniform_float("color", (0.12, 0.85, 0.95, 1.0))
+                batch_for_shader(shader, 'LINES', {"pos": self.symmetry_axis}).draw(shader)
+            shader.uniform_float("color", TOOL_LINE_COLOR)
+            for path in self.symmetry_preview:  # One strip per connected preview.
+                batch_for_shader(shader, 'LINE_STRIP', {"pos": path}).draw(shader)
+            if self.symmetry_source:
+                shader.uniform_float("color", (0.12, 1.0, 0.38, 1.0))
+                for path in self.symmetry_source:
+                    batch_for_shader(shader, 'LINE_STRIP', {"pos": path}).draw(shader)
+            gpu.state.line_width_set(1.0)
         self.last_edit_mode = qmyi.edit_mode
 
         # console.info(f"mode: {(time.time() - start_time) * 1000}")

@@ -159,6 +159,10 @@ class NODE_OT_fan(Operator2DBase):
         try:
             plan = plan_fan(pattern, tuple(self.pivot_location),
                                      tuple(self.target_location), angle=self.angle)
+            if pattern.sketch.symmetry_axis != 'OFF' and plan["arc"] is not None:
+                from ..model.symmetry_edits import fan_candidate
+                plan["symmetric"], _, _ = fan_candidate(pattern, plan)
+                plan["added_area"] *= 2
         except geometry.GeometryRefused as refused:
             # The fan cannot be opened this wide from here: keep the last shape
             # that works and say the run would be refused as it stands.
@@ -175,10 +179,12 @@ class NODE_OT_fan(Operator2DBase):
             # What the pattern would look like: the whole outline the command
             # would leave behind, drawn as one polyline - an outline has a
             # sample per few millimetres, so a segment at a time would crawl.
-            outline = fan_preview(plan)
-            spots = [pattern.pattern_to_view_pos(spot) for spot in outline]
-            spots.append(spots[0])
-            manager.set_tool_polyline(spots)
+            if "symmetric" in plan:
+                from ._2d_symmetry import preview
+                preview([plan["symmetric"]])
+            else:
+                outline = fan_preview(plan)
+                manager.set_tool_polyline(pattern.view_points(np.vstack((outline, outline[0]))))
         workspace = getattr(context, "workspace", None)
         if workspace is not None:
             workspace.status_text_set(
@@ -634,7 +640,9 @@ def _vertex_at(pattern, point) -> int:
     """The vertex of the outline at this point, as the split left it."""
     point = np.asarray(point, dtype=np.float64)
     best = None
-    for index, vertex in enumerate(pattern.vertices):
+    for edge in pattern.edges:
+        index = int(edge.vertex_index[0])
+        vertex = pattern.vertices[index]
         distance = float(np.hypot(*(np.asarray(vertex.co, dtype=np.float64) - point)))
         if best is None or distance < best[1]:
             best = (index, distance)
@@ -820,6 +828,11 @@ def pivot_fan(pattern, pivot, target, *, angle) -> dict:
     for either radius, and the area grows by the sector.
     """
     plan = plan_fan(pattern, pivot, target, angle=angle)
+    if plan['arc'] is None:
+        raise geometry.GeometryRefused("Choose a non-zero fan angle")
+    if pattern.sketch.symmetry_axis != 'OFF':
+        from ..model.symmetry_edits import fan
+        return fan(pattern, plan)
     members = geometry._chain_members(pattern)
     # One Sketch serves the whole chain: the fan is written once. This pattern
     # meshes from it; the other readers were marked by the write.

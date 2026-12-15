@@ -911,6 +911,8 @@ def cut_pattern(pattern, line, *, sew_along_cut=False, check_crossing=True) -> d
     out as two chains of the length the source chain had.
     """
     project = pattern.project
+    if pattern.sketch.symmetry_axis != 'OFF':
+        raise GeometryRefused("Cutting separates this symmetric Sketch. Disable symmetry first.")
     plan = plan_cut(pattern, line, check_crossing=check_crossing)
     # The name is read before the source patterns go: a removed pattern's wrapper
     # answers garbage, and everything below - the report, the console line and the

@@ -464,6 +464,10 @@ def divide_edges_on(groups, *, parts=None, distance=None, cuts=1, reverse=False)
             f"a cut needs a piece of at least "
             f"{geometry.MERGE_THRESHOLD_MM:g} mm on each side of it")
 
+    from ..model import symmetry, symmetry_edits
+    for entry in planned:  # Plan all selected groups before publishing any of them.
+        if symmetry.enabled(entry['pattern']) and any(p["cuts"] for p in entry["plans"]):
+            entry["symmetry"] = symmetry_edits.divide(entry["pattern"], entry["plans"])
     combined = _combine_reports([_divide_group(entry) for entry in planned],
                                 mode, requested_parts, per_edge, edge_total)
     combined["reverse"] = bool(reverse)
@@ -480,7 +484,20 @@ def _divide_group(entry) -> dict:
     pattern meshes from the cut Sketch; the other readers of the Sketch were
     marked by the write and rebuild when they are next needed.
     """
-    first = _divide_member(entry["pattern"], entry["plans"])
+    if "symmetry" in entry:
+        candidate, made = entry["symmetry"]
+        plans = entry["plans"]
+        mapped = len(candidate.sewing_changes()[0])
+        candidate.commit()
+        first = dict(parts=len(made), cut_count=sum(len(p["cuts"]) for p in plans),
+                     merged=sum(p["merged"] for p in plans),
+                     edges=[dict(index=p["index"], line=p["line"], cuts=len(p["cuts"]),
+                                 merged=p["merged"], parts=len(p["lengths"]), lengths=p["lengths"])
+                            for p in plans],
+                     lengths=[v for p in plans for v in p["lengths"]], warnings=[],
+                     sewings_moved=mapped, sewings_marked=mapped, piece_uuids=made)
+    else:
+        first = _divide_member(entry["pattern"], entry["plans"])
     first["pattern"] = entry["pattern"].name
     first["copies"] = len(entry["members"]) - 1
     first["capped"] = any((plan["wanted"] < plan["asked"]) or plan["short"]

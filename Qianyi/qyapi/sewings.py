@@ -12,6 +12,19 @@ from .errors import QyapiError
 from ..model.qianyi_project import edge_point_at, normalize_sewing_color
 
 
+def mirror(index, project=None):
+    """Create the reflected counterpart of one existing sewing."""
+    from ..model.symmetry import mirrored_seam, GeometryRefused
+    project = address.project_or_refuse(project)
+    if not 0 <= int(index) < len(project.sewings):
+        raise QyapiError("No sewing at that index")
+    try:
+        sewing = mirrored_seam(project.sewings[int(index)])
+    except GeometryRefused as exc:
+        raise QyapiError(str(exc)) from exc
+    return _created(project, sewing, "mirror sewing")
+
+
 def list(project=None):  # noqa: A001 - the surface's name for this call
     """Every seam in the project, both sides of each."""
     project = address.project_or_refuse(project)
@@ -82,6 +95,9 @@ def add_span(index, side, pattern, edge, end_edge=None, pos1=0.0, pos2=1.0,
     """
     project = address.project_or_refuse(project)
     target = address.pattern_or_refuse(project, pattern)
+    sewing = _sewing_at(project, index)
+    if int(side) not in (1, 2) or sewing.sides[int(side) - 1].pattern != target:
+        raise QyapiError("A run must use the pattern of the selected sewing side")
     line1, _index = address.edge_or_refuse(target, edge)
     line2, _index = address.edge_or_refuse(target, end_edge if end_edge is not None
                                            else edge)

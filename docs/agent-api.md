@@ -140,6 +140,32 @@ final name.
 `kind` is `straight`, `bezier` or `spline`. `patterns.points()` carries the
 coordinates, so a caller that only needs the topology does not pay for them.
 
+### Symmetric editing
+
+Choose the retained half in editor coordinates. X is horizontal (TOP or BOTTOM)
+and Y is vertical (LEFT or RIGHT). Activation bakes the active rotation, then
+uses the midpoint of the outer curve bounds. The offset reported by
+`patterns.get()` is in Sketch millimetres. The axis follows later placement.
+
+```python
+qyapi.patterns.create([(40, -20), (240, -20), (240, 100), (40, 100)], name="front")
+change = qyapi.patterns.symmetry("front", "Y", "RIGHT")
+qyapi.patterns.set_point("front", 1, [250, -20])  # opposite x becomes 30
+qyapi.patterns.add_internal_line("front", [(175, 30), (210, 30)])
+qyapi.patterns.symmetry("front", "OFF")  # keep both halves and both lines
+```
+
+All readers of a Sketch share this edit. Detach for independent editing.
+Each addressed point or edge drives its own side. A centered point slides
+along the axis. A crossing line with no unambiguous driving half is refused.
+Re-read indices after topology edits. Activating symmetry requires exactly
+two distinct junctions. Disable it before separating the piece with a cut.
+
+`lost_spans` lists zero-based triples (sewing, side, span) from before the
+edit. Repair an empty sewing side before simulation. To copy a seam explicitly,
+call `qyapi.sewings.mirror(0)` for sewing 0 after enabling symmetry on both
+patterns. Both paths need distinct reflected edges. Duplicate seams are refused.
+
 ### Crossing outlines while building
 
 Every geometry write takes `allow_crossing=False`:

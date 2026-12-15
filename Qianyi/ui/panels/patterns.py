@@ -107,6 +107,14 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
         col.prop(pattern, "rotation")
         col.prop(pattern, "grain_dir")
         col.prop(context.scene.qmyi, "show_grain_dir")
+        row = layout.row(align=True)
+        row.operator_context = 'INVOKE_REGION_WIN'
+        row.label(text="Symmetry")
+        axis = pattern.sketch.symmetry_axis if pattern.sketch else 'OFF'
+        for value in ('X', 'Y'):  # One button per editor axis.
+            row.operator("qmyi.pattern_symmetry", text=value, depress=axis == value).axis = value
+        if axis != 'OFF':
+            row.operator("qmyi.pattern_symmetry", text="Off").axis = 'OFF'
 
         box = layout.box()
         box.label(text="Outline", icon="ERROR" if pattern.is_invalid else 'INFO')

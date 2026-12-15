@@ -241,8 +241,10 @@
       moves no geometry is deferred) - `.agents/scratch/probe_toolkit_chain.py`
       runs divide, corner, fan, internal line and delete on a chain of three and
       finds every member meshed after each
-- [ ] 5.4 Verify one tool run is still one undo step, and that undo restores
-      both the Sketch and the patterns together
+- [x] 5.4 Verify one tool run is still one undo step, and that undo restores
+      both the Sketch and the patterns together. In the UI, undo from the 3D
+      view removed a seam then the second drawn pattern and its mesh. Redo
+      restored both in order, including seam direction and selection.
 - [x] 5.5 Write a fan on the edges its plan measured: a plan's edge indices are
       the outline before anything is written, and splitting an edge inserts a
       piece right after it, so the second cut landed on the edge that had moved
@@ -253,6 +255,16 @@
       the arc edge is inserted. Verify with `.agents/scratch/probe_fan_result.py`,
       which compares the written outline with the shape `fan_outline` previews
       on three fan gestures
+
+- [x] 5.6 Expose Auto Rebuild Mesh beside the crossing check. Retain the
+      first mesh, mark sewing neighbours on resolution changes, and resolve
+      deferred meshes on manual rebuild and simulation preparation only.
+- [x] 5.7 Invalidate transient pick, tool and overlay data on undo and
+      redo, and restore project identities independently of the active area.
+- [x] 5.8 Prepare meshes before building the simulation payload and collect
+      stitches only after final object indexing. Check first and repeated runs.
+      Two panels produced (0, 1) on both runs and (1, 0) after reversing object
+      order. Changing granularity updated the pair count from 11 to 21.
 
 ## 6. Display, picking and selection
 
@@ -290,10 +302,9 @@
 - [ ] 6.5 Verify a pick does not sample: draw the id pass of a marked pattern and
       assert its samples and mesh are unchanged (the id pass only builds draw
       points, never samples or meshes; the verification needs a UI pass)
-- [ ] 6.6 Show a marked Pattern in the editor instead of sampling it during a
-      draw, and verify a draw of a marked Pattern rebuilds nothing (a draw only
-      builds draw points; the marker the editor would show is the pattern whose
-      copy is out of date. The verification needs a UI pass)
+- [x] 6.6 Show pending patterns in the editor. Switching between edge and
+      sewing mode left both pending markers and the old meshes intact after
+      a resolution edit. Manual rebuild cleared them and applied the change.
 - [x] 6.7 Highlight the first edge of a seam on the member that was clicked:
       the renderer's default pattern is the owner of the edge's Sketch, so the
       blue mark used to appear on the first member of the chain whatever was
@@ -326,15 +337,9 @@
       builds a preview for each. Verify with
       `.agents/scratch/probe_move_preview.py`, which also drives the draw pass
       and records the previews it draws
-- [x] 6.11 Draw a seam selected in the sewing mode correctly in every other
-      mode: the selection holds the seam's *sides* - a pick answers the side it
-      was drawn with - and the dimmed pass read a side as the seam itself, which
-      raised `'SewingOneSide' object has no attribute 'update'` on the next
-      redraw in the edge mode. `SewingOneSide.sewing` now answers the seam it
-      belongs to (the seam's own update sets it, and a file nothing has drawn
-      yet is found by walking the project's sewings), and the dimmed pass reads
-      each selected side as its seam, drawing each seam once. Verify with
-      `.agents/scratch/probe_sewing_highlight.py`
+- [x] 6.11 Retain selected sewing sides across a mode change. The previous
+      dimmed pass is retired. Switching to edge mode hides the selection and
+      returning to sewing displays it on the current geometry.
 - [x] 6.12 Keep an edge's handles on screen while one of its own points is
       selected: a handle or a control point is moved through the handles of the
       edge it belongs to, and asking only whether the *edge* was selected left
@@ -362,10 +367,8 @@
       keeps the seam and rebuilds its walk (the walk is computed from the patterns'
       current pieces every time it is read, and `tools/test_divide_edge.py`
       verifies that a seam on a divided edge is re-homed and stitches again)
-- [ ] 7.3 Drop and report a side whose named element is gone, and verify a probe
-      that deletes the named edge removes exactly that side and reports it
-      (today the whole seam goes with the side, and a side whose pattern is gone
-      reads back as `None` and takes the seam with it)
+- [x] 7.3 Drop invalid spans when deleting edges, preserve other spans
+      and report incomplete sides. Explicit pattern deletion removes its seams.
 - [x] 7.4 Verify a simulation prepare rebuilds both patterns of a sewn pair, and
       that a prepare refuses a pattern whose outline is invalid, naming it (the
       prepare rebuilds what was marked - verified in

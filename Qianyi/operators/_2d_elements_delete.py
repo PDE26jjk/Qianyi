@@ -152,13 +152,12 @@ def _touched_line_indices(pattern, vertices, spline_points) -> list:
     return touched
 
 
-def _splice_line(member, line_index, deleted, marks, sewing_map, mark_impacted) -> None:
+def _splice_line(member, line_index, deleted, marks, removed_edges) -> None:
     """Take the marked elements out of one member's copy of one internal line.
 
     `deleted` and `marks` are indices into the pattern the selection named; every
     member of the chain holds the same chain by index, which is what lets an
-    edit be written to the whole chain. A sewing that named an edge which goes
-    is marked for the project to drop, a line left without edges is removed,
+    edit be written to the whole chain. Removed edge ids are recorded for span cleanup, a line left without edges is removed,
     and the vertices nothing references any more leave the pattern's pool - a
     vertex the outline or another line still uses stays for its own chain's
     surgery to decide about.
@@ -170,8 +169,7 @@ def _splice_line(member, line_index, deleted, marks, sewing_map, mark_impacted) 
     for index in range(len(line.edges)):
         if index in kept_set:
             continue
-        for sewing in sewing_map.pop(line.edges[index].global_uuid, ()):
-            mark_impacted(sewing)
+        removed_edges.add(line.edges[index].global_uuid)
     # The survivors keep their own identity and take their new ends before the
     # removals below shift the edges behind them.
     for index, (start, end) in zip(kept, ends):
@@ -207,7 +205,7 @@ def _splice_line(member, line_index, deleted, marks, sewing_map, mark_impacted) 
 
 
 def delete_line_elements(pattern, line_index, vertices=(), spline_points=(), *,
-                         sewing_map=None, mark_impacted=None) -> None:
+                         removed_edges=None) -> None:
     """Take these elements out of one internal line, on every copy of the pattern.
 
     `vertices` are points of the line and `spline_points` are control points of
@@ -228,11 +226,12 @@ def delete_line_elements(pattern, line_index, vertices=(), spline_points=(), *,
     line = pattern.internal_lines[line_index]
     deleted = {vertex.get_index() for vertex in vertices}
     marks = _control_point_marks(line, spline_points)
-    sewing_map = {} if sewing_map is None else sewing_map
-    mark_impacted = (lambda _sewing: None) if mark_impacted is None else mark_impacted
-    # One Sketch serves the whole instance chain, so the splice is written once
-    # and every member reads it; the members rebuild their own mesh afterwards.
-    _splice_line(pattern, line_index, deleted, marks, sewing_map, mark_impacted)
+    if removed_edges is None:
+        removed_edges = set()
+        _splice_line(pattern, line_index, deleted, marks, removed_edges)
+        pattern.project.drop_spans_on_edges(removed_edges)
+    else:
+        _splice_line(pattern, line_index, deleted, marks, removed_edges)
 
 
 class NODE_OT_elements_delete(Operator2DBase):
@@ -298,30 +297,8 @@ class NODE_OT_elements_delete(Operator2DBase):
                 p.impacted = True
 
             blocked = False  # a pattern whose outline would intersect is left alone
-            sewing_map = dict()
-
-            def insert_sewing_map(idx, sw):
-                if idx not in sewing_map:
-                    sewing_map[idx] = []
-                sewing_map[idx].append(sw)
-
-            def mark_impacted(sw):
-                sw.impacted = True
-                # The sewing is reachable through the line uuids of every drawn
-                # run of both sides; forget every one of them, so a later pattern
-                # of this same delete cannot touch a sewing that is already gone.
-                for side in (sw.side1, sw.side2):  # loop: one side per step
-                    for span in side.spans:  # loop: one drawn run per step
-                        sewing_map.pop(span.line1_uuid, None)
-                        sewing_map.pop(span.line2_uuid, None)
-
-            for s in project.sewings:
-                s.impacted = False
-                for side in (s.side1, s.side2):  # loop: one side per step
-                    for span in side.spans:  # loop: one drawn run per step
-                        insert_sewing_map(span.line1_uuid, s)
-                        insert_sewing_map(span.line2_uuid, s)
-
+            removed_edges = set()
+            changed = []
             for p in pattern_set:
                 edges_del = []
                 edges_rest = []  # [(e_uuid,e_v0_uuid,e_new_v1_uuid),...]
@@ -378,14 +355,9 @@ class NODE_OT_elements_delete(Operator2DBase):
                                  for point in edge.spline_points if point.impacted]
                 for line_index in _touched_line_indices(p, marked_vertices, marked_points):
                     delete_line_elements(p, line_index, marked_vertices, marked_points,
-                                         sewing_map=sewing_map,
-                                         mark_impacted=mark_impacted)
+                                         removed_edges=removed_edges)
                 for i in sorted(edges_del, reverse=True):
-                    edge_uuid = p.edges[i].global_uuid
-                    if edge_uuid in sewing_map:
-                        for s in sewing_map[edge_uuid]:
-                            mark_impacted(s)
-                        sewing_map.pop(edge_uuid, None)
+                    removed_edges.add(p.edges[i].global_uuid)
                     p.edges.remove(i)
                 p.refresh_collection_uuid(p.edges)
                 vertices_del = [v.get_index() for v in p.vertices if v.impacted]
@@ -409,26 +381,17 @@ class NODE_OT_elements_delete(Operator2DBase):
                         for j in sorted(sps, reverse=True):
                             e.spline_points.remove(j)
                         e.refresh_collection_uuid(e.spline_points)
-                # The sewings that lost a line have to go before the patterns are
-                # marked: marking walks every sewing in the project and a
-                # deleted edge no longer resolves.
-                project.remove_impacted_sewings()
-                # Every write above went straight into the Sketch's own
-                # collections - edges and vertices removed, indices shifted,
-                # spline points dropped - so the write signal is sent here: the
-                # patterns that read the Sketch are marked and their display is
-                # rebuilt.
-                sketch = p.sketch
-                if sketch is not None:
-                    sketch.geometry_written()
-                    # One Sketch serves the whole instance chain, so the
-                    # removals are one edit for every member: the Sketch builds
-                    # each of their meshes.
-                    sketch.rebuild_meshes()
+                sketch = p.require_sketch()
+                sketch.geometry_written()
+                changed.append(sketch)
+            dropped = project.drop_spans_on_edges(removed_edges)
+            if dropped:
+                self.report({'WARNING'}, "Removed sewing spans: " + "; ".join(dropped))
+            for sketch in changed:  # One mesh pass per edited Sketch.
+                sketch.rebuild_meshes()
             if blocked:
                 context.area.tag_redraw()
             draw_manager.clear()
-            project.remove_impacted_sewings()
             project.clear_edge_finder()
         elif edit_mode == "SEWING":
             objs = project.get_selected_objects_by_mode("SEWING")

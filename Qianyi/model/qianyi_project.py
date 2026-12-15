@@ -50,9 +50,8 @@ def chain_sample_counts(pattern, key) -> tuple:
 def section_grid(pattern):
     """A cheap signature of the piece grid the mesh is sampled from.
 
-    Every piece's boundaries and segment count decide the sampled points, so
-    two equal signatures mean the same mesh. Used to tell whether a linking run
-    actually changed a pattern before spending a triangulation on it.
+    This compares sewing cuts only. A geometry or resolution edit invalidates
+    the stored grid even if the lengths and segment counts would be identical.
     """
     grid = []
     groups = [(None, pattern.edges)]
@@ -60,16 +59,13 @@ def section_grid(pattern):
                   for index, line in enumerate(pattern.internal_lines))
     for key, edges in groups:  # loop: the outline first, then the internal lines
         for index, edge in enumerate(edges):
-            # The geometry counts too: a moved vertex or handle changes the
-            # samples even when the piece grid stays as it is.
             grid.append(("edge", int(edge.vertex_index[0]), int(edge.vertex_index[1]),
                          round(float(edge.length or 0.0), 6)))
             # The pieces are this pattern's own copy of the Sketch's stage: two
             # patterns of one chain may have been cut differently by their seams,
             # and it is the pattern's own grid that decides its mesh.
             for section in pattern.sections_for_edge(key, index):
-                grid.append((round(section.start_pos, 6), round(section.end_pos, 6),
-                             section.seg))
+                grid.append((section.start_pos, section.end_pos, section.seg))
     return tuple(grid)
 
 
@@ -321,14 +317,12 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         # here - which refreshes the Sketch's own stage first - so this is that
         # sequence for the sewings the editor is about to link.
         for pattern in self.sewing_patterns():
-            pattern.mark_geometry_changed()
+            pattern.need_sections = True
             # The copies the linking run is about to cut are built here, before
             # it starts: a rebuild in the middle of that run would leave the
             # halves it already linked pointing at pieces that are gone.
             pattern.ensure_sections()
         calc_sewing_sections(self.sewings)
-        for p in self.patterns:
-            p.need_sewing_update = False
         # A seam whose two sides the linking could not bring into step is flagged
         # here, with the patterns it joins: they build no mesh and a simulation
         # will not start while it stands.
@@ -402,12 +396,8 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         is what lets a selection outlive a mode switch. `submode` only narrows
         the edge mode further; leaving it out returns its edges and vertices.
 
-        An entry whose data is gone drops the whole selection of its mode: an
-        element that was removed has to take its selection with it, or every
-        later read would keep naming something the model no longer has. `strict`
-        decides what a *shifted* identity does - the editing callers keep seeing
-        it as an error, while the drawing path asks for the tolerant lookup -
-        and what a gone one does, which is to clear and answer nothing either way.
+        Editing callers can clear a stale selection. Drawing uses the tolerant
+        lookup and never changes a selection.
         """
         if mode == "PATTERN":
             uuids = [entry.uuid for entry in self.selected_patterns]
@@ -427,7 +417,8 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
             if obj is not None:
                 selected_objects.append(obj)
             else:
-                self.clear_selected_objects_by_mode(mode)
+                if strict:
+                    self.clear_selected_objects_by_mode(mode)
                 return []
         return selected_objects
 
@@ -540,8 +531,7 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                 self.last_sewing_error = str(e)
                 return None
         self.refresh_collection_uuid(self.sewings)
-        sw.pattern1.need_sewing_update = True
-        sw.pattern2.need_sewing_update = True
+        sw.pattern1.update_connected_pattern_sewing_state()
         return sw
 
     @staticmethod
@@ -684,35 +674,56 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                 "changed": None if before is None or after is None else after - before,
                 "error": sewing.stitch_error}
 
-    def setup_sewings_for_simulation(self):
-        # self.calc_all_sewings_sections()
-        # recalculate all sewings if needed.
-        for pattern in self.patterns:
-            if pattern.need_sewing_update:
-                connected_patterns, involved_sewings = pattern.get_connected_patterns_and_sewings()
-                grids = {}
-                for p in connected_patterns:
-                    p.mark_geometry_changed()
-                    # The mesh is sampled from the piece grid, so this is what
-                    # says whether a pattern has to be triangulated again. It is
-                    # taken after the resample and compared after the link, so
-                    # a pattern the linking run did not cut keeps its mesh -
-                    # `generate_pattern_mesh` is the single most expensive step
-                    # here (about 90 ms per pattern).
-                    grids[p] = section_grid(p)
-                self.calc_sewings_sections(involved_sewings)
-                for p in connected_patterns:
-                    p.need_sewing_update = False
-                    rebuild = p.mesh_object is None or section_grid(p) != grids[p]
-                    if global_data.renderers_enabled and p.mesh_renderer is None:
-                        # A pattern that lost its render batch (reload, undo) has
-                        # to go through `generate_mesh` again to get one.
-                        rebuild = True
-                    if rebuild:
-                        p.generate_mesh()
+    def rebuild_pending_meshes(self, force_all=False):
+        """Synchronize connected sampling grids before any consumer reads mesh indices."""
+        if force_all:
+            for pattern in self.patterns:  # Explicit refresh also retries refused meshes.
+                pattern.mark_geometry_changed()
+            self.calc_all_sewings_sections()
+            for pattern in self.patterns:  # Each pattern owns a Blender mesh.
+                pattern.generate_mesh(force=True)
+                pattern.need_sewing_update = pattern.is_invalid
+            return
 
-        sewings = [sewing.get_stitch_data() for sewing in self.sewings]
-        return sewings
+        visited = set()
+        for pattern in self.patterns:  # One walk per pending component.
+            if pattern in visited or not pattern.mesh_pending:
+                continue
+            connected, seams = pattern.get_connected_patterns_and_sewings()
+            visited.update(connected)
+            for member in connected:  # Recreate each member's private sections before linking.
+                if member.mesh_error and not member.sewing_error:
+                    member.mark_shape_changed()
+                member.need_sections = True
+                member.ensure_sections()
+            self.calc_sewings_sections(seams)
+            for member in connected:  # Each object has its own mesh and sampling resolution.
+                # Compare against the grid actually meshed, not the fresh unlinked copy.
+                if (member.mesh_object is not None and not member.is_invalid
+                        and member.meshed_grid == section_grid(member)):
+                    member.calc_mesh_edge_points()
+                    member.mesh_pending = False
+                else:
+                    member.generate_mesh(force=True)
+                member.need_sewing_update = member.is_invalid
+        if visited and global_data.renderers_enabled:
+            # A new pairing can use the old triangles but still needs new connectors.
+            from ..gizmos import view3d_overlay
+            view3d_overlay.invalidate()
+
+    def prepare_pattern_meshes(self):
+        # Session-only stitch walks are absent after loading a file or undo.
+        for pattern in self.sewing_patterns():  # Recreate linked samples before consuming indices.
+            if pattern.need_sewing_update:
+                pattern.mesh_pending = True
+        self.rebuild_pending_meshes()
+        for pattern in self.patterns:  # Never send stale mesh indices to the solver.
+            if pattern.mesh_pending or pattern.is_invalid or pattern.mesh_object is None:
+                raise ValueError(f"{pattern.name}: {pattern.mesh_error or 'mesh is not ready'}")
+
+    def setup_sewings_for_simulation(self):
+        self.prepare_pattern_meshes()
+        return [sewing.get_stitch_data() for sewing in self.sewings]
 
     def update_edge_finder(self):
         edge_points = []
@@ -917,16 +928,29 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         sketch.owner = owner
         return sketch
 
-    def remove_impacted_sewings(self):
-        """Drop the sewings flagged as impacted; returns how many went.
+    def drop_spans_on_edges(self, removed):
+        """Remove only runs whose endpoint identity was lost, then relink once."""
+        if not removed:
+            return []
+        dropped, affected = [], []
+        for index, seam in enumerate(self.sewings):  # One RNA seam per step.
+            for number, side in enumerate(seam.sides, 1):
+                # Remove backwards so every reported index refers to the original list.
+                for k in reversed(range(len(side.spans))):
+                    span = side.spans[k]
+                    if span.line1_uuid in removed or span.line2_uuid in removed:
+                        side.spans.remove(k)
+                        dropped.append(f"seam {index + 1}, side {number}, span {k + 1}")
+                        seam.need_render_update = True
+                        if seam not in affected:
+                            affected.append(seam)
+        if affected:
+            self.sewings_changed(self.patterns_of(affected))
+            console.warning("Removed sewing spans: " + "; ".join(dropped))
+        return dropped
 
-        An editor deletes an element but flags every sewing that used it, and a
-        deleted element leaves its uuid in the in-memory map still pointing at a
-        wrapper that now reads a different uuid - so any lookup of it raises.
-        Everything that walks all sewings has to run after the sewings that lost
-        a line are gone; `mark_geometry_changed` walks them through
-        `get_connected_patterns_and_sewings`.
-        """
+    def remove_impacted_sewings(self):
+        """Remove explicitly flagged whole seams. Geometry edits prune spans instead."""
         indexes = [sewing.get_index() for sewing in self.sewings if sewing.impacted]
         patterns = self.patterns_of(sewing for sewing in self.sewings if sewing.impacted)
         for sewing in self.sewings:
@@ -993,15 +1017,19 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
             for seam in seams:
                 if seam not in involved:
                     involved.append(seam)
-        for pattern in component:  # loop: one clone and sample per pattern
-            pattern.mark_sections_changed()
+        # The component is already known. Do not walk the graph once per member.
+        if global_data.renderers_enabled:
+            from ..gizmos import view3d_overlay
+            view3d_overlay.invalidate()
+        for sewing in involved:  # Invalidate each seam's two-dimensional preview.
+            sewing.need_render_update = True
+        for pattern in component:  # One private copy per pattern.
+            pattern.mark_sections_changed(propagate=False)
             # The copy has to be in place before the linking run reads it: it is
             # this pattern's own, cloned from the Sketch as the Sketch is now.
             pattern.ensure_sections()
         if involved:
             calc_sewing_sections(involved)
-        for pattern in component:
-            pattern.need_sewing_update = True
         # The guard walks every seam: it has to see the ones that were flagged
         # before as well, or a pattern would stay out of the mesh for a seam that
         # is no longer a problem.
@@ -1022,6 +1050,10 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                     del_idx_list.append(sw.get_index())
                     break
 
+        remaining = {member.global_uuid
+                     for index in del_idx_list
+                     for member in self.sewing_patterns_of(self.sewings[index])
+                     if member.global_uuid not in selected_patterns_uuid}
         for i in sorted(del_idx_list, reverse=True):
             self.sewings[i].forget_identity()
             self.sewings.remove(i)
@@ -1043,6 +1075,12 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
 
         self.refresh_patterns()
         self.remove_orphan_sketches()
+        for member in self.patterns:  # Reassign ownership when the original instance was removed.
+            if member.sketch is not None and member.sketch.owner_uuid in selected_patterns_uuid:
+                member.sketch.owner = member
+        if remaining:
+            # A deleted panel can also remove the last broken seam of a neighbour.
+            self.sewings_changed([p for p in self.patterns if p.global_uuid in remaining])
 
     def remove_orphan_sketches(self) -> int:
         """Drop every Sketch no pattern uses and return how many went.

@@ -38,9 +38,7 @@ class ProxyPoint:
         if pattern is None:
             raise ValueError("this point has no pattern to move in: the Sketch it "
                              "lives in names no owner")
-        if pattern.inv_transform_mat_2D is None:
-            pattern.calc_inv_matrix()
-        offset_relative = pattern.inv_transform_mat_2D @ Vector((offset[0], offset[1], 0, 0))
+        offset_relative = pattern.calc_inv_matrix() @ Vector((offset[0], offset[1], 0, 0))
         self.co = self.vertex.co + Vector((offset_relative[0], offset_relative[1]))
 
     def apply_proxy(self):

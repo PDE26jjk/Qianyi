@@ -83,12 +83,15 @@ class NODE_OT_add_sewing_1to1(Operator2DBase):
                                                           icon='ERROR')
                         return {"CANCELLED"}
                     self.select_created_sewing(project, sw)
+                    context.area.tag_redraw()
+                    return {"FINISHED"}
         elif self.mode == "CANCEL":
             project.selected_sewing_edge1 = None
             project.selected_sewing_point1 = None
             project.selected_sewing_pattern1 = None
         context.area.tag_redraw()
-        return {"FINISHED"}
+        # The first pick and Escape only change the preview, not the undo history.
+        return {"CANCELLED"}
 
     @staticmethod
     def click_pattern(project):

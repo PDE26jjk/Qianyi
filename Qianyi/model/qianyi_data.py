@@ -160,6 +160,13 @@ class QianyiProps(PropertyGroup, ModelData):
                     "simulation is running",
         default=True,
     )
+    auto_rebuild_mesh: BoolProperty(
+        name="Auto Rebuild Mesh",
+        description="Rebuild existing meshes after shape or granularity edits. "
+                    "When off, use Rebuild Pending or start simulation. Sewing changes "
+                    "always wait for one of these actions",
+        default=True,
+    )
     interactive_self_intersection_check: BoolProperty(
         name="Check Self-Intersection",
         description="Test a pattern outline for a self-crossing while it is "

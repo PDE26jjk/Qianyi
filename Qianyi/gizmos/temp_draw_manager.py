@@ -10,7 +10,7 @@ from gpu_extras.batch import batch_for_shader
 from .color_points_renderer import MultiColorPointsRenderer
 from ..model import sewing_geometry
 from ..model.sewing import SewingOneSide
-from ..model.qianyi_project import QianyiProject, edge_point_at, sewing_half_directions
+from ..model.qianyi_project import QianyiProject, edge_click_fraction, edge_point_at, sewing_half_directions
 from ..utilities.console import console
 from .edit_gizmos import Point, Line, Rect
 from .moving_curve import MovingCurve, MovingCurveWhole
@@ -27,16 +27,10 @@ from .silhouette_guide import SilhouetteGuide
 
 
 INVALID_PATTERN_COLOR = (1.0, 0.25, 0.2, 1.0)
-# A selected pattern is outlined a second time, thicker and in this colour: in
-# every display mode other than "mesh" the ordinary outline is the same white
-# for all patterns, which makes a selection impossible to read.
 SELECTED_PATTERN_COLOR = (1.0, 0.62, 0.12, 1.0)
 SELECTED_PATTERN_LINE_WIDTH = 3.0
-# A selected edge or vertex, and the alpha the same element is drawn with while
-# its own mode is not the active one.
 SELECTED_EDGE_COLOR = (1.0, 1.0, 0.0, 1.0)
 SELECTED_VERTEX_COLOR = (1.0, 1.0, 0.0, 1.0)
-DIMMED_SELECTION_ALPHA = 0.35
 
 # The id pass draws into an offscreen render target, and a GPU resource may only
 # be released while a draw context is current. A Python finalizer runs whenever
@@ -90,20 +84,15 @@ SEWING_POINT_COLOR = (0.55, 0.6, 0.5, 1.0)
 SEWING_POINT_SIZE = 6.0
 
 
-def dimmed_selection_color(color):
-    """`color` at the alpha a selection of another mode is drawn with."""
-    return (color[0], color[1], color[2], DIMMED_SELECTION_ALPHA)
-
-
 def fabric_fill_color(pattern, alpha=0.5):
     """The fill colour of a pattern: its fabric's display colour, or a neutral grey.
 
     Display only - the fabric's colour is not part of the simulation payload.
     """
-    try:
-        fabric = pattern.fabric
-    except Exception:
-        fabric = None
+    # Pattern.fabric may allocate a default fabric. Drawing must not edit the project.
+    fabric = global_data.uuid2obj.get(pattern.fabric_uuid)
+    if fabric is None and pattern.fabric_uuid == -1 and pattern.project.fabrics:
+        fabric = pattern.project.fabrics[0]
     rgb = tuple(fabric.color) if fabric is not None else (0.85, 0.85, 0.9)
     return (rgb[0], rgb[1], rgb[2], alpha)
 
@@ -508,20 +497,16 @@ class TempDrawManager:
                             own = p.pick_id("vertex", v)
                             self.pick_of_id[own] = (p, "vertex", v.global_uuid)
                             points_renderer.add_point(p, v, self.index_to_rgb(own))
-                    elif qmyi.edit_mode == "SEWING":
-                        if qmyi.edit_sub_mode == "ADD_SEWING1":
-                            edges = [*p.edges, *(e for il in p.internal_lines for e in il.edges)]
-                            for e in edges:
-                                self.draw_edge_for_pick(p, e, e.renderer, 10.)
-                        else:
-                            # Editing a half needs to know which half - and which
-                            # of its ends - the pointer is on, so the pass draws
-                            # and registers both, the ends of the half under the
-                            # pointer over the half they sit on.
-                            gpu.state.line_width_set(10.0)
-                            pointed = self.pointed_side()
-                            for s in node_tree.sewings:
-                                self.draw_sewing_for_pick(s, points_renderer, pointed)
+                    elif qmyi.edit_mode == "SEWING" and qmyi.edit_sub_mode == "ADD_SEWING1":
+                        edges = [*p.edges, *(e for il in p.internal_lines for e in il.edges)]
+                        for e in edges:
+                            self.draw_edge_for_pick(p, e, e.renderer, 10.)
+                # Seams belong to the project. Draw them once after all outlines are current.
+                if qmyi.edit_mode == "SEWING" and qmyi.edit_sub_mode != "ADD_SEWING1":
+                    gpu.state.line_width_set(10.0)
+                    pointed = self.pointed_side()
+                    for s in node_tree.sewings:
+                        self.draw_sewing_for_pick(s, points_renderer, pointed)
                 points_renderer.draw(15.0, draw_id=True)
 
     def draw_sewing_points(self, shader, project) -> None:
@@ -548,6 +533,26 @@ class TempDrawManager:
                 batch_for_shader(shader, 'POINTS', {"pos": points}).draw(shader)
         finally:
             gpu.matrix.pop()
+
+    def sewing_direction_changed(self, context, previous_location):
+        """Check for a change of end while the pointer stays on the second edge."""
+        if previous_location is None or previous_location == self.mouse_location:
+            return False
+        edge = context.scene.qmyi.hover_object
+        if not isinstance(edge, Edge2D):
+            return False
+        project = get_active_node_tree(context)
+        if project is None or project.selected_sewing_edge1 is None:
+            return False
+        pattern = self.picked_pattern() or owner_pattern(edge)
+        if pattern is None:
+            return False
+
+        def first_half(location):
+            point = pattern.view_to_pattern_pos(region2view_coord(context, location))
+            return edge_click_fraction(edge, point) < 0.5
+
+        return first_half(previous_location) != first_half(self.mouse_location)
 
     def draw_sewing_direction_preview(self, context, project):
         """Show which ends would be stitched while the second edge is hovered.
@@ -617,7 +622,15 @@ class TempDrawManager:
             # gizmo_axis_draw -> GPU_matrix_translate_3f -> translate_m4).
             try:
                 obj = qmyi.hover_object
+                if isinstance(obj, Pattern) and qmyi.edit_mode != "PATTERN":
+                    return
+                if isinstance(obj, Vertex2D) and qmyi.edit_mode != "EDGE":
+                    return
+                if isinstance(obj, Edge2D) and qmyi.edit_mode == "PATTERN":
+                    return
                 if isinstance(obj, SewingOneSide):
+                    if qmyi.edit_mode != "SEWING":
+                        return
                     # A seam under the pointer: drawn again, thicker, so the seam a
                     # click or a drag would take is visible before it is taken. The
                     # seam draws both of its halves itself, each in the space of the
@@ -742,9 +755,6 @@ class TempDrawManager:
         # start_time = time.time()
 
         display_mode = qmyi.pattern_display_mode
-        # Whether the pattern selection is the active one: it is drawn dimmed in
-        # every other mode. Read once, so the loop cannot depend on a branch
-        # that a pattern without a mesh does not take.
         in_pattern_mode = qmyi.edit_mode == "PATTERN"
 
         shader.bind()
@@ -770,8 +780,7 @@ class TempDrawManager:
                 # The display mode only chooses what is drawn: no branch here
                 # resamples a pattern, rebuilds a mesh or touches a sewing.
                 if display_mode == 'MESH':
-                    p.mesh_renderer.draw_mesh_lines(
-                        is_selected, dim=p.is_selected and not in_pattern_mode)
+                    p.mesh_renderer.draw_mesh_lines(is_selected)
                 elif display_mode in ('SOLID', 'STRESS', 'DEBUG'):
                     # Stress and debug need an applied frame; without one the
                     # pattern keeps the solid fill and the header says why.
@@ -793,16 +802,9 @@ class TempDrawManager:
                 # Each member draws the one shared line, with its own transform:
                 # the line belongs to the Sketch, so a copy shows it too.
                 il.renderer.draw_edges(color=line_color, pattern=p)
-            if p.is_selected:
-                # A pattern selected in the pattern mode keeps its selection
-                # outline in the other modes - dimmed, so the mode the user is
-                # in is still the one that reads as active.
-                selection_color = (SELECTED_PATTERN_COLOR if in_pattern_mode
-                                   else dimmed_selection_color(SELECTED_PATTERN_COLOR))
-                p.line_renderer.draw_edges(
-                    color=selection_color,
-                    thickness=(SELECTED_PATTERN_LINE_WIDTH if in_pattern_mode
-                               else SELECTED_PATTERN_LINE_WIDTH - 1.0))
+            if in_pattern_mode and p.is_selected:
+                p.line_renderer.draw_edges(color=SELECTED_PATTERN_COLOR,
+                                           thickness=SELECTED_PATTERN_LINE_WIDTH)
                 # The next pattern draws its own lines; leave the width as the
                 # loop set it.
                 gpu.state.line_width_set(1.0)
@@ -825,45 +827,27 @@ class TempDrawManager:
         # console.info(f"main: {(time.time() - start_time) * 1000}")
         # start_time = time.time()
 
-        # The selection belongs to the mode it was made in and outlives a mode
-        # switch: here it is drawn in its own colour while its mode is active
-        # and dimmed and thin while another mode is, so what is selected stays
-        # readable and is still selected when its mode comes back.
+        # Selection survives a mode switch, but only the active mode draws it.
         in_edge_mode = qmyi.edit_mode == "EDGE"
         points_renderer = PointsRenderer()
-        dimmed_points_renderer = PointsRenderer()
-        edge_selection_color = (SELECTED_EDGE_COLOR if in_edge_mode
-                                else dimmed_selection_color(SELECTED_EDGE_COLOR))
-        # The patterns that read each Sketch, in one pass over the project: an
-        # element of a Sketch is on screen once per member of its chain, so the
-        # highlight is drawn for each of them with that member's transform.
-        members_of = {}
-        for pattern in project.patterns:  # loop: one list per Sketch
-            if pattern.sketch_uuid == -1:
-                continue
-            members_of.setdefault(int(pattern.sketch_uuid), []).append(pattern)
-        for obj in project.get_selected_objects_by_mode("EDGE", strict=False):
-            owner = owner_pattern(obj)
-            members = members_of.get(int(owner.sketch_uuid), []) if owner is not None else []
-            if isinstance(obj, Edge2D):
-                for member in members:
-                    obj.renderer.draw(edge_selection_color, 3 if in_edge_mode else 2,
-                                      pattern=member)
-                    if in_edge_mode:
+        if in_edge_mode:
+            members_of = {}
+            for pattern in project.patterns:  # One transform per Sketch member.
+                if pattern.sketch_uuid != -1:
+                    members_of.setdefault(int(pattern.sketch_uuid), []).append(pattern)
+            for obj in project.get_selected_objects_by_mode("EDGE", strict=False):
+                owner = owner_pattern(obj)
+                if owner is None:
+                    continue
+                for member in members_of.get(int(owner.sketch_uuid), ()):
+                    if isinstance(obj, Edge2D):
+                        obj.renderer.draw(SELECTED_EDGE_COLOR, 3, pattern=member)
                         obj.renderer.draw_handles((0, 1, 0, 1), 2, pattern=member)
-            elif isinstance(obj, Vertex2D):
-                for member in members:
-                    if in_edge_mode:
+                    elif isinstance(obj, Vertex2D):
                         points_renderer.add_point(member, obj)
-                        # A handle or a control point is moved through the
-                        # handles of the edge it belongs to, so they are drawn
-                        # while it is selected - the handle itself shows what it
-                        # is attached to instead of floating on its own.
                         parent = obj.get_parent()
-                        if isinstance(parent, Edge2D) and in_edge_mode:
+                        if isinstance(parent, Edge2D):
                             parent.renderer.draw_handles((0, 1, 0, 1), 2, pattern=member)
-                    else:
-                        dimmed_points_renderer.add_point(member, obj)
         if in_edge_mode and qmyi.edit_sub_mode in ("ADD_VERTEX", "ADD_SPLINE_POINT"):
             if project.nearest_point is not None:
                 points_renderer.add_point(project.patterns[project.nearest_pattern], project.nearest_point)
@@ -891,31 +875,6 @@ class TempDrawManager:
             # moving one, or joining two edges - so they are shown for the whole
             # mode rather than for one of its sub-modes.
             self.draw_sewing_points(shader, project)
-        else:
-            # The seams selected in the sewing mode are still selected here:
-            # draw those chains dimmed instead of hiding them. The selection
-            # holds the sides a seam was drawn with - that is what the pick
-            # answers - so each entry is read as the seam it belongs to, and each
-            # seam once however many of its sides are selected.
-            selected_sewings = []
-            seen_sewings = set()
-            for side in project.get_selected_objects_by_mode("SEWING", strict=False):
-                sewing = side.sewing
-                if sewing is None or sewing.global_uuid in seen_sewings:
-                    continue
-                seen_sewings.add(sewing.global_uuid)
-                selected_sewings.append(sewing)
-            if selected_sewings and self.last_edit_mode != qmyi.edit_mode:
-                for s in selected_sewings:
-                    s.need_render_update = True
-            gpu.state.line_width_set(3.0)
-            for s in selected_sewings:
-                s.update()
-                s.renderer.draw(alpha=DIMMED_SELECTION_ALPHA)
-        # console.info(f"mode_collect_points: {(time.time() - start_time) * 1000}")
-        # start_time = time.time()
-        if dimmed_points_renderer.points:
-            dimmed_points_renderer.draw(dimmed_selection_color(SELECTED_VERTEX_COLOR), 10)
         points_renderer.draw(SELECTED_VERTEX_COLOR, 10)
 
         if self.tool_polyline and len(self.tool_polyline) > 1:

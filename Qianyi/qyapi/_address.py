@@ -75,7 +75,7 @@ def outline_report(pattern):
     """A pattern's cached validity, its crossing point, and whether its mesh is stale.
 
     A crossing outline is never handed to the mesh sampler, so a pattern that
-    crosses keeps whatever mesh it had - which is what "stale" means here.
+    crosses keeps its last mesh. Deferred edits also leave that mesh pending.
     """
     state = str(pattern.validity_state).lower()
     crossing = pattern.invalid_point
@@ -83,7 +83,7 @@ def outline_report(pattern):
         "outline_validity": state,
         "crossing": None if crossing is None
         else [float(crossing[0]), float(crossing[1])],
-        "mesh_stale": state == "invalid",
+        "mesh_stale": pattern.mesh_pending or state == "invalid",
     }
 
 

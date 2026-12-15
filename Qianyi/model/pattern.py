@@ -165,13 +165,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         default=-1)
 
     def update_granularity(self, context):
-        """A granularity change resamples this pattern and meshes it again.
-
-        The number the user just typed is what this pattern's samples and its mesh
-        are built from, before the change returns. The other members of its
-        chain keep their own granularity and their own mesh: the number is a
-        pattern's field, not something its copies follow.
-        """
+        """Change this mesh's resolution and invalidate connected stitch grids."""
         self.mark_samples_changed()
         if self.mesh_object is not None:
             # A pattern that has never been meshed is built by whoever asks for
@@ -228,6 +222,11 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         """This pattern's internal lines: those of the Sketch it uses."""
         return self.require_sketch().internal_lines
 
+    # Persist pending work across saves and native undo, independently of sample caches.
+    mesh_pending: BoolProperty(name="Mesh Pending", default=False, options={'HIDDEN'})
+    # A deferred scale still has to carry the old simulated shape through the same transform.
+    pending_scale: FloatProperty(default=1.0, options={'HIDDEN'})
+    pending_offset: FloatVectorProperty(size=3, options={'HIDDEN'})
     granularity: FloatProperty(
         name="granularity",
         description="Sampling radius in millimetres. ",
@@ -261,8 +260,6 @@ class Pattern(PropertyGroup, ModelData, Selectable):
     def initialize(self):
         sketch = self.sketch
         if sketch is not None:
-            if sketch.owner is None:
-                sketch.owner = self
             sketch.initialize()
         if global_data.renderers_enabled:
             from ..gizmos.pattern_renderer import PatternRenderer
@@ -300,6 +297,8 @@ class Pattern(PropertyGroup, ModelData, Selectable):
             count = len(self.edges)
             for i in range(count - 1):
                 self.edges.move(count - 1, i)
+            # Reordering an RNA collection invalidates the old index-to-wrapper mapping.
+            self.refresh_collection_uuid(self.edges)
         else:
             console.success("ccw")
 
@@ -451,9 +450,15 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         return visited_patterns, visited_sewings
 
     def update_connected_pattern_sewing_state(self):
-        connected_patterns, _ = self.get_connected_patterns_and_sewings()
-        for p in connected_patterns:
+        if global_data.renderers_enabled:
+            from ..gizmos import view3d_overlay
+            view3d_overlay.invalidate()
+        connected_patterns, sewings = self.get_connected_patterns_and_sewings()
+        for p in connected_patterns:  # One invalidation per RNA pattern.
             p.need_sewing_update = True
+            p.mesh_pending = True
+        for sewing in sewings:  # One render cache per RNA seam.
+            sewing.need_render_update = True
 
     def mark_geometry_changed(self):
         """The geometry this pattern reads changed: its derived data is stale.
@@ -470,6 +475,8 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         rebuild clones the stage as it is now and the linking run cuts again.
         """
         self.mark_shape_changed()
+        # Identical lengths and segment counts do not imply identical curves.
+        self.meshed_grid = None
         if self.sketch is not None:
             # The curves are this pattern's geometry as it is drawn, and the draw
             # path, the outline test and the measuring passes all read them: say
@@ -485,7 +492,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         self.need_geo_update = True
         self.update_connected_pattern_sewing_state()
 
-    def mark_sections_changed(self) -> None:
+    def mark_sections_changed(self, *, propagate=True) -> None:
         """The seam graph this pattern is part of changed: its copy is stale.
 
         The geometry did not move, so the curves and the outline's state stay as
@@ -497,21 +504,15 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         self.need_sections = True
         self.need_geo_update = True
         self.need_render_update = True
-        self.update_connected_pattern_sewing_state()
+        self.mesh_pending = True
+        self.need_sewing_update = True
+        if propagate:
+            self.update_connected_pattern_sewing_state()
 
     def mark_samples_changed(self) -> None:
-        """This pattern's samples and its mesh are out of date; nothing else.
-
-        A field that changes the sampling rather than the geometry - the
-        granularity - needs exactly this: the pieces are cut at the same places,
-        the seam graph did not move, the Sketch is untouched and no edit is
-        counted. The section copy is rebuilt with it because a piece's segment
-        count is what the new number decides.
-        """
-        self.need_sections = True
-        self.need_geo_update = True
-        self.need_render_update = True
-        self.need_sewing_update = True
+        """Resolution affects connected segment counts, but never the shared Sketch."""
+        self.meshed_grid = None
+        self.mark_sections_changed()
 
     # ------------------------------------------- this pattern's sections and samples
 
@@ -1073,9 +1074,9 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         return groups
 
     def write_geo_points(self) -> None:
-        """Keep a copy of the boundary samples the mesh is about to be built from.
+        """Keep a copy of the boundary samples used by the last successful mesh.
 
-        Called right before the mesh is generated, from the points that mesh is
+        Called right after the mesh is generated, from the points that mesh is
         generated from. The samples themselves are session data - they are taken
         again from the Sketch at this pattern's granularity whenever they are
         needed - but a check that runs without opening the add-on can only read
@@ -1164,15 +1165,20 @@ class Pattern(PropertyGroup, ModelData, Selectable):
     def generate_mesh(self, scale_data=None, force=False):
         """Build this pattern's mesh from the samples it has.
 
-        A pattern whose samples did not move since its mesh was built keeps the
-        mesh it has: calling this again with nothing marked is a no-op, which is
-        what makes a repeated call - a repair pass, a redraw that asks for the
-        mesh - cost nothing. `force` and `scale_data` are for a caller that
-        wants the mesh written again whatever the flags say.
+        Only explicit rebuild and simulation preparation bypass the scene switch
+        for existing meshes. Deferred scales compose in the old mesh's local space.
         """
-        if (not force and scale_data is None and self.mesh_object is not None
-                and not self.need_geo_update):
-            return
+        if scale_data is not None and self.mesh_object is not None:
+            factor = float(scale_data["factor"])
+            center = self.mesh_object.matrix_world.inverted() @ Vector(scale_data["center"])
+            self.pending_offset = factor * Vector(self.pending_offset) + (1.0 - factor) * center
+            self.pending_scale *= factor
+        if not force and self.mesh_object is not None:
+            if scale_data is None and not self.need_geo_update and not self.mesh_pending:
+                return
+            if not bpy.context.scene.qmyi.auto_rebuild_mesh:
+                self.mesh_pending = True
+                return
         granularity = self.granularity / 1000
         # A crossing outline cannot become a mesh at all. The sampler does not
         # only drop the triangles it cannot validate: on a bowtie outline it
@@ -1181,6 +1187,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         # So the mesh is not generated and the pattern keeps whatever mesh it
         # had; the outline is drawn red and a simulation will not start.
         if self.validate() == VALIDITY_INVALID:
+            self.mesh_pending = True
             console.warning(f"pattern {self.name or '(unnamed)'}: mesh not regenerated, "
                             f"the outline is invalid")
             return
@@ -1192,20 +1199,33 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         try:
             if self.need_geo_update:
                 self.calc_mesh_edge_points()
+            if len(self.mesh_edge_points) < 3:
+                raise ValueError("fewer than three distinct mesh points")
+            carry = None
+            if self.pending_scale != 1.0 or any(self.pending_offset):
+                carry = (self.pending_scale, self.pending_offset[:])
+            self.mesh_object = generate_pattern_mesh(self, granularity, self.mesh_object, carry)
             self.write_geo_points()
-            self.mesh_object = generate_pattern_mesh(self, granularity, self.mesh_object,
-                                                     scale_data)
         except Exception as error:
             # The sampler refuses geometry it cannot triangulate - a pattern thinner
             # than one sampling cell, samples that merged onto each other, a
             # section chain that does not add up. The pattern is left invalid with
             # the reason kept, so the editor stays alive and a simulation will not
             # start on it, instead of the error escaping into an operator.
+            self.mesh_pending = True
             self.mesh_error = str(error) or error.__class__.__name__
             self.validity_state = VALIDITY_INVALID
             console.warning(f"pattern {self.name or '(unnamed)'}: no mesh: {self.mesh_error}")
             return
         self.mesh_error = None
+        from .qianyi_project import section_grid
+        self.meshed_grid = section_grid(self)
+        self.mesh_pending = False
+        self.pending_scale = 1.0
+        self.pending_offset = (0.0, 0.0, 0.0)
+        if global_data.renderers_enabled:
+            from ..gizmos import view3d_overlay
+            view3d_overlay.invalidate()
         if self.name:
             self.mesh_object.name = self.name
             self.mesh_object.data.name = self.name
@@ -1236,14 +1256,12 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         self.impacted = False
 
     def calc_inv_matrix(self):
-        self.inv_transform_mat_2D = create_2d_matrix_invert(scale=(-1 if self.is_mirror else 1, 1),
-                                                            rotation=self.rotation, offset=self.anchor)
-        return self.inv_transform_mat_2D
+        return create_2d_matrix_invert(scale=(-1 if self.is_mirror else 1, 1),
+                                       rotation=self.rotation, offset=self.anchor)
 
     def calc_matrix(self):
-        self.transform_mat_2D = create_2d_matrix(scale=(-1 if self.is_mirror else 1, 1), rotation=self.rotation,
-                                                 offset=self.anchor)
-        return self.transform_mat_2D
+        return create_2d_matrix(scale=(-1 if self.is_mirror else 1, 1), rotation=self.rotation,
+                                offset=self.anchor)
 
     def view_to_pattern_pos(self, pos):
         pos = self.calc_inv_matrix() @ Vector((pos[0], pos[1], 0, 1))
@@ -1347,14 +1365,13 @@ define_temp_prop(Pattern, "initialized", False)
 define_temp_prop(Pattern, "need_render_update", True)
 define_temp_prop(Pattern, "need_geo_update", True)
 define_temp_prop(Pattern, "need_sewing_update", True)
+define_temp_prop(Pattern, "meshed_grid", None)
 # define_temp_prop(Pattern, "connected_patterns", None)
 define_temp_prop(Pattern, "render_points", [])
 # define_temp_prop(Pattern, "triangles", [])
 # define_temp_prop(Pattern, "point2edge", [])
 define_temp_prop(Pattern, "mesh_renderer", None)
 define_temp_prop(Pattern, "line_renderer", None)
-define_temp_prop(Pattern, "transform_mat_2D", None)
-define_temp_prop(Pattern, "inv_transform_mat_2D", None)
 define_temp_prop(Pattern, "impacted", False)
 define_temp_prop(Pattern, "mesh_edge_points", None)
 define_temp_prop(Pattern, "mesh_edge_index_map", None)

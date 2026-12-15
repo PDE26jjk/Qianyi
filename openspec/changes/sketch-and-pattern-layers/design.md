@@ -179,7 +179,7 @@ not say, and a wrong guess silently welds two Sketches together.
 
 A tool that changes topology writes the Sketch and stops: no sampling and no seam
 relink inside the write. The Sketch marks the patterns that read it, and the tool
-then meshes them - "a topology edit meshes before it returns". The tools keep
+then requests a rebuild subject to the scene switch. The tools keep
 their own immediate checks - a self-intersection test on the candidate points is
 a question about the Sketch and stays in the tool - but a tool MUST NOT ask for
 derived data. Tools that only change placement write the Pattern and mark no
@@ -219,15 +219,16 @@ its connected component, so adding, removing or moving one seam can invalidate t
 section copy of any of them, and a linking run can leave a copy cut where the new
 seam graph does not agree. The rule is therefore: a change to the sewing graph, or
 to a Sketch, marks the section copy, the samples and the mesh of every pattern in
-the affected chains stale, and the rebuild happens when a consumer asks for it -
-the display path when it draws a pattern, the simulation when it prepares. An edit
-that changes topology is not in this group: it rebuilds the mesh of the pattern it
-changed before it returns, as it does today. What is deferred is only a change
-that can move the pieces a mesh is built from without being a topology edit: a
-seam edit, whose linking run cuts sections in every pattern it reaches. A change
-of granularity is not deferred: it is the pattern's own sampling size, so the pattern
-it was changed on is sampled and meshed again there and then, like a topology
-edit. A fabric, a
+the affected chains stale. With Auto Rebuild Mesh on (default), an edit
+meshes the changed Sketch's members, and a granularity change meshes only
+its target. Both mark sewing neighbours pending, without changing their
+resolution. With it off, existing meshes wait too. Initial creation still
+makes a mesh so the pattern participates in selection and simulation.
+Sewing-only edits never triangulate. Manual rebuild and preparation resolve
+pending work, never a timer, draw or pick. Keep necessary section relinking
+for valid references and diagnostics. Use native undo steps, invalidate
+old pick and overlay data and restore identities across projects before
+rendering resumes. A fabric, a
 placement, a display setting, a collision layer, a grain direction or a
 simulation state changes neither a section nor a sample: none of those is a
 reason to rebuild anything, and the engine payload that carries them is assembled

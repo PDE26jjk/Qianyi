@@ -49,7 +49,7 @@ class MultiColorPointsRenderer:
             self.shader = gpu.shader.create_from_info(shader_info)
 
     def add_point(self, pattern, point, color=(1, 1, 1, 1)):
-        transform_matrix = pattern.transform_mat_2D
+        transform_matrix = pattern.calc_matrix()
         if hasattr(point, 'position'):
             pos = transform_matrix @ Vector((point.position[0], point.position[1], 0, 1))
         else:

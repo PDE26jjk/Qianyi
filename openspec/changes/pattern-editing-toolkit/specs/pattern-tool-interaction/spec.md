@@ -34,25 +34,21 @@ already active SHALL change nothing.
 
 ### Requirement: A selection survives a mode change
 
-Changing the mode SHALL NOT discard another mode's selection, and the elements
-selected in another mode SHALL be drawn dimmed while the current mode is active,
-so a pattern maker can make a selection, do something else, and still see and
-reuse what was selected. Switching back SHALL show that selection as the
-current one again.
+Changing the mode SHALL retain selections but SHALL highlight only the
+active mode's selection. Returning to a mode SHALL show current geometry.
 
 #### Scenario: Edges selected, then the sewing mode
 
 - **WHEN** two edges are selected in the edge mode and the editor switches to
   the sewing mode
-- **THEN** the two edges are still selected and are drawn dimmed, and switching
+- **THEN** the two edges remain selected without highlights, and switching
   back to the edge mode shows them as selected again
 
 #### Scenario: Patterns selected, then the edge mode
 
 - **WHEN** a pattern is selected in the pattern mode and the editor switches to
   the edge mode
-- **THEN** the pattern is still selected and still drawn with its selection
-  outline
+- **THEN** its selection is retained without an outline until pattern mode resumes
 
 ### Requirement: A geometry command acts on the selection
 
@@ -124,8 +120,7 @@ computed by modifying the result of the previous run.
 #### Scenario: A seam that cannot be remapped
 
 - **WHEN** a seam's edge disappears in a topology change
-- **THEN** the seam is dropped and reported, and a re-run of the same command
-  reports the same drop rather than dropping a second seam
+- **THEN** the lost span is dropped and reported, and repeating the command from the same starting state produces the same result
 
 ### Requirement: The gesture-driven tools are documented exceptions
 

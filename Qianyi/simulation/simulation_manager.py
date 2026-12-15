@@ -372,22 +372,21 @@ class SimulationManager:
         # A new payload invalidates the previous frame's colours.
         self.colored_objects.clear()
         self.frame_times.clear()
-        projects = set()
-        objs = []
-        for obj in bpy.data.objects:
-            if obj.type == 'MESH' and (obj.qmyi_simulation_props.is_pattern_mesh or
-                                       obj.qmyi_simulation_props.participate_in_simulation):
-                if obj.qmyi_simulation_props.pattern:
-                    projects.add(obj.qmyi_simulation_props.pattern.project)
-                objs.append(obj)
-        # setup sewings, it could regen mesh of patterns.
         self.sewings.clear()
-        for project in projects:
-            self.sewings.extend(project.setup_sewings_for_simulation())
-
-        for obj in objs:
-            self._initialize_object_simulation(obj)
+        # Mesh preparation can change the object list. Resolve it before assigning indices.
+        projects = dict.fromkeys(obj.qmyi_simulation_props.pattern.project
+                                 for obj in bpy.data.objects
+                                 if obj.type == 'MESH' and obj.qmyi_simulation_props.is_pattern_mesh)
+        for project in projects:  # One rebuild per participating project.
+            project.prepare_pattern_meshes()
+        for obj in bpy.data.objects:  # Each mesh owns its simulation properties.
+            if obj.type == 'MESH':
+                props = obj.qmyi_simulation_props
+                if props.is_pattern_mesh or props.participate_in_simulation:
+                    self._initialize_object_simulation(obj)
         self.simulated_objects.sort(key=lambda x: x['object_type'])
+        # Keep the per-frame transform lookup in the same order as the payload.
+        self.world_matrixs = [item["obj"].matrix_world.copy() for item in self.simulated_objects]
         vertices_offset = 0
         faces_offset = 0
         edges_offset = 0
@@ -399,6 +398,10 @@ class SimulationManager:
             vertices_offset += len(item['vertices']) // 3
             faces_offset += len(item['triangles']) // 3
             edges_offset += len(item['edges']) // 2
+
+        # A stitch records both object indices by value. Only the sorted payload owns them.
+        for project in projects:
+            self.sewings.extend(seam.get_stitch_data() for seam in project.sewings)
 
     def start_simulation(self):
         """开始物理模拟"""
@@ -448,9 +451,6 @@ class SimulationManager:
         if result is None:
             return False
         self.simulated_objects.append(result)
-        # Kept as a mathutils Matrix: the per-frame check compares it against
-        # `obj.matrix_world`, and the engine converts it on its own.
-        self.world_matrixs.append(obj.matrix_world.copy())
         console_print(f"已初始化 {obj.name} 的模拟数据")
         return True
 
@@ -487,6 +487,10 @@ class SimulationManager:
 
     def refuse_invalid_start(self, invalid):
         """Report why a start was refused. Never touches the engine."""
+        broken = [f"{p.name}: {p.sewing_error}" for p in invalid if p.sewing_error]
+        if broken:
+            report_error("Repair incomplete or invalid seams before simulation", tuple(broken))
+            return
         names = ", ".join(pattern.name or "(unnamed pattern)" for pattern in invalid)
         report_error(
             f"simulation not started: {len(invalid)} pattern outline(s) intersect themselves",

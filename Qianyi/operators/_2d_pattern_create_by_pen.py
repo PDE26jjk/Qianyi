@@ -85,16 +85,22 @@ class NODE_OT_pattern_create_by_pen(Operator2DBase, StateOperator):
             return
 
         project = get_active_node_tree(context)
-        p = project.add_pattern()
         center = sum([Vector(mc.vertex0.co) for mc in moving_curves], Vector((0, 0))) / len(moving_curves)
-        p.anchor = center
-        for i, mc in enumerate(moving_curves):
-            next_i = (i + 1) % len(moving_curves)
-            p.add_vertex(Vector(mc.vertex0.co) - center)
-            p.add_edge(i, next_i, Vector(mc.handle1.co) - center, Vector(mc.handle2.co) - center,
-                       mc.handle1_type, mc.handle2_type, update=False)
-        p.ensure_edge_ccw()
-        p.generate_mesh()
+        p = project.add_pattern()
+        try:
+            p.anchor = center
+            # Even a deferred edge update reads both endpoints for the bounding box.
+            for mc in moving_curves:
+                p.add_vertex(Vector(mc.vertex0.co) - center)
+            for i, mc in enumerate(moving_curves):
+                next_i = (i + 1) % len(moving_curves)
+                p.add_edge(i, next_i, Vector(mc.handle1.co) - center, Vector(mc.handle2.co) - center,
+                           mc.handle1_type, mc.handle2_type, update=False)
+            p.ensure_edge_ccw()
+            p.generate_mesh()
+        except Exception:
+            project.remove_patterns([p], expand_groups=False)
+            raise
 
     def handle_failure(self, context, state: IState):
         self.return_state = ReturnState.CANCELLED

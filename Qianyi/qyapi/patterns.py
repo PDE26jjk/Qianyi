@@ -137,8 +137,8 @@ def add_point(name, edge, xy, allow_crossing=False, project=None):
 def remove_point(name, index, allow_crossing=False, project=None):
     """Remove one vertex and merge the two edges that met there.
 
-    The surviving edge keeps its identity, so a sewing on it stays; a sewing on
-    the edge that goes away is dropped and counted in the result.
+    The surviving edge keeps its identity, so a sewing on it stays; only spans on
+    the edge that goes away are dropped and counted in the result.
     """
     project = address.project_or_refuse(project)
     pattern = address.pattern_or_refuse(project, name)
@@ -156,14 +156,16 @@ def remove_point(name, index, allow_crossing=False, project=None):
     if not allow_crossing:
         address.check_outline(boundary, pattern.granularity, "merging those edges")
 
-    dropped = _mark_impacted_sewings(project, pattern.edges[next_index].global_uuid)
-    project.remove_impacted_sewings()
+    removed = {pattern.edges[next_index].global_uuid}
     members = _chain_members(pattern)
     _write_all(members, lambda member: _merge_vertex(member, index))
     error = _finish(project, pattern, members, allow_crossing=allow_crossing)
+    dropped = project.drop_spans_on_edges(removed)
     address.write_done(f"remove a point of {pattern.name}")
     entry = _edit_result(pattern, "remove_point", error)
-    entry["dropped_sewings"] = dropped
+    entry["dropped_sewings"] = 0
+    entry["dropped_spans"] = len(dropped)
+    entry["removed_spans"] = dropped
     return address.jsonify(entry)
 
 
@@ -300,9 +302,13 @@ def remove_internal_line(name, index, project=None):
                          f"internal lines",
                          (f"index {index} is out of range",))
     members = _chain_members(pattern)
+    removed = {edge.global_uuid for edge in pattern.internal_lines[index].edges}
     _write_all(members, lambda member: _drop_internal_line(member, index))
+    dropped = project.drop_spans_on_edges(removed)
     address.write_done(f"remove an internal line of {pattern.name}")
     entry = _edit_result(pattern, "remove_internal_line")
+    entry["dropped_spans"] = len(dropped)
+    entry["removed_spans"] = dropped
     entry["internal_lines"] = len(pattern.internal_lines)
     return address.jsonify(entry)
 
@@ -699,17 +705,3 @@ def _vertex_is_orphan(pattern, index):
         if index in (int(edge.vertex_index[0]), int(edge.vertex_index[1])):
             return False
     return True
-
-
-def _mark_impacted_sewings(project, uuid):
-    """Flag the sewings that will lose this edge; returns how many there are."""
-    count = 0
-    for sewing in project.sewings:  # loop: one look per sewing
-        keys = [span_line
-                # loop: one drawn run of each side per look
-                for side in (sewing.side1, sewing.side2) for span in side.spans
-                for span_line in (span.line1_uuid, span.line2_uuid)]
-        if uuid in keys:
-            sewing.impacted = True
-            count += 1
-    return count

@@ -196,13 +196,15 @@ def _named_report(project, generator, report):
     policy and it is not gated by the per-call crossing flag. Naming the patterns
     is what a caller needs to fix them.
     """
-    invalid, degenerate = [], []
+    invalid, degenerate, pending = [], [], []
     for pattern in generator_model.generator_patterns(project, generator):  # loop: one pattern each
+        if pattern.mesh_pending:
+            pending.append(pattern.name)
         if str(pattern.validity_state).lower() == "invalid":
             invalid.append(pattern.name)
         elif generator_model._too_close_vertices(pattern) is not None:
             degenerate.append(pattern.name)
     report["invalid_pattern_names"] = invalid
     report["degenerate_pattern_names"] = degenerate
-    report["stale_meshes"] = sorted(set(invalid) | set(degenerate))
+    report["stale_meshes"] = sorted(set(invalid) | set(degenerate) | set(pending))
     return report

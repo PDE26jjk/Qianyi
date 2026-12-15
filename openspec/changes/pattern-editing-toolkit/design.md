@@ -363,6 +363,14 @@ outline), not an instance.
 
 ### D13. The editor keeps its modes
 
+Store selection separately per mode and draw only the active selection.
+Resolve the current geometry on return to sewing mode. A preview must track
+the chosen end even if the hit edge stays the same. When editing geometry,
+collect affected spans before removing their edges, remove stale runs in
+one batch and relink the surviving runs in drawing order. Keep a seam with
+an empty side visible for repair. Explicit seam or pattern deletion still
+removes the seam.
+
 A unified selection model - one selection holding patterns, edges, vertices and
 sewings together, with the mode reduced to a hit-test filter and a pattern that
 adapts to what is selected - was considered and rejected. The modes are kept

@@ -43,6 +43,8 @@ class NODE_GT_qmyi_preselection(Gizmo):
         draw_manager: TempDrawManager = global_data.temp_draw_manager
         # The preview of the sewing that would be created needs the pointer
         # position to know which end of the second edge is being pointed at.
+        previous_location = draw_manager.mouse_location
+        previous_pick = draw_manager.hover_pick
         draw_manager.mouse_location = (mouse_x, mouse_y)
         id_texture = draw_manager.id_texture
         if id_texture is None:
@@ -80,6 +82,11 @@ class NODE_GT_qmyi_preselection(Gizmo):
         if old_hover_obj != obj:
             qmyi.set_hover_object(obj)
             context.area.tag_redraw()
+        elif qmyi.edit_mode == "SEWING" and qmyi.edit_sub_mode == "ADD_SEWING1":
+            # A shared edge can change instances, or switch ends without changing the hit.
+            if previous_pick != draw_manager.hover_pick or draw_manager.sewing_direction_changed(
+                    context, previous_location):
+                context.area.tag_redraw()
         # bpy.context.workspace.status_text_set(f"test_select {mouse_x, mouse_y,}, uuid: {uuid},obj:{qmyi.hover_object}")
 
         return -1

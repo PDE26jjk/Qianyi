@@ -336,8 +336,10 @@
   three-point line has no crossing - so the drop it asks for is the one a line
   with no length left takes, which `_split_pieces` decides and the report names
   alongside the offsets that landed outside the pattern)
-- [ ] 7.8 Allow an internal line to be a sewing side and verify a dart sewn to a
-  run of outline edges stitches and closes
+- [x] 7.8 Allow an internal line to be a sewing side and verify a dart sewn to a
+  run of outline edges stitches and closes. A reversed three-edge internal line
+  sewn to its own panel's boundary closed all seven pairs within 60 PDNewton
+  steps. The two-panel case also closed without non-finite positions.
 
 ## 8. Many-to-many sewing
 
@@ -621,16 +623,12 @@
 - [x] 10.2 Take the mode check out of the `poll` of the pen, add-vertex,
   add-spline-point, internal-line and sewing operators, so a tool is available
   wherever a project is being edited and can no longer fail silently
-- [x] 10.3 Keep the selection when the mode changes and draw another mode's
-  selected edges, vertices and sewings dimmed, so a selection made before a
-  mode switch is still visible and still there when the mode comes back
-  (each mode keeps its own selection list, and the drawing path now reads every
-  mode's list: the active mode's selection is drawn in full colour, another
-  mode's is the same colour at 0.35 alpha and one pixel thinner. The lookup the
-  drawing path uses is tolerant of an entry whose element is gone, so a stale
-  selection cannot fail a redraw, while the editing callers keep the strict
-  lookup that reports a shifted identity. Checked headless by
-  `.agents/scratch/probe_selection_modes.py`, 19 checks, 0 failures)
+- [x] 10.3 Retain selections across modes but only highlight the active
+  mode. Verify returning to sewing shows the current geometry.
+- [x] 10.3a Verify pen closure and same-edge direction previews and avoid
+  drawing all seam IDs once per pattern.
+- [x] 10.3b Drop and report only invalid spans on geometry deletion and
+  relink the rest proportionally. Flag an empty side for repair.
 - [x] 10.4 Make the geometry commands act on the current selection (hover only
   decides what a click selects), starting with the first three commands, so a
   re-run finds its target again from the restored selection

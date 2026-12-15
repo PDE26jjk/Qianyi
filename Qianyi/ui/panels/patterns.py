@@ -51,7 +51,7 @@ class QY_UL_PatternList(bpy.types.UIList):
 
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
         row = layout.row()
-        row.label(text="", icon="SCRIPT")
+        row.label(text="", icon="FILE_REFRESH" if item.mesh_pending else "SCRIPT")
         row.prop(item, "name", emboss=False, text="")
 
     def filter_items(self, context, data, propname):
@@ -111,10 +111,21 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
         box = layout.box()
         box.label(text="Outline", icon="ERROR" if pattern.is_invalid else 'INFO')
         box.prop(context.scene.qmyi, "interactive_self_intersection_check")
+        box.prop(context.scene.qmyi, "auto_rebuild_mesh")
+        pending = sum(p.mesh_pending for p in project.patterns)  # One flag per RNA pattern.
+        if pending:
+            box.label(text=f"Pending meshes: {pending}", icon="INFO")
+        action = box.operator(Operators.GenerateAllMesh,
+                              text="Rebuild Pending" if pending else "Rebuild All",
+                              icon="FILE_REFRESH")
+        action.pending_only = bool(pending)
         if not context.scene.qmyi.interactive_self_intersection_check:
             box.label(text="interactive edits are not checked")
         if pattern.is_invalid:
-            if pattern.mesh_error:
+            if pattern.sewing_error:
+                box.label(text="Repair the highlighted seam", icon="ERROR")
+                box.label(text=pattern.sewing_error)
+            elif pattern.mesh_error:
                 box.label(text=pattern.mesh_error, icon="ERROR")
                 box.label(text="no mesh could be built for this pattern")
             else:

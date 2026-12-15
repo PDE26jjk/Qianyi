@@ -16,7 +16,7 @@ class QY_PT_qmyi_entities(NODE_PT_qmyi_base):
         row = layout.row()
         props = row.operator(
             declarations.Operators.GenerateAllMesh,
-            text="GenerateAllMesh",
+            text="Rebuild All",
             # emboss=False,
             # icon=("RADIOBUT_ON" if e.selected else "RADIOBUT_OFF"),
         )

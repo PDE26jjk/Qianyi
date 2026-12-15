@@ -291,6 +291,8 @@ class NODE_OT_add_sewing_free(Operator2DBase, StateOperator):
             return
         if self.first is None:
             self.arm(self.project, run)
+            # The waiting half lives only in session data.
+            self.return_state = ReturnState.CANCELLED
             return
         self.join(self.project, run)
 

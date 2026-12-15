@@ -57,6 +57,13 @@ _draw_handle_3d = None
 _draw_handle_text = None
 
 
+def invalidate():
+    """Rebuild batches on the next draw, with a current graphics context."""
+    if _overlay is not None:
+        _overlay.surface_key = None
+        _overlay.seam_key = None
+
+
 def _manager():
     global _overlay
     if _overlay is None:
@@ -284,9 +291,16 @@ class View3DOverlay:
                 continue
             for sewing in project.sewings:
                 try:
+                    a, b = sewing.pattern1, sewing.pattern2
+                    # A deferred edit can change the meaning of every boundary index.
+                    # Never sample from a draw handler or join new indices to old geometry.
+                    if (a is None or b is None or sewing.stitch_error
+                            or a.mesh_pending or b.mesh_pending
+                            or a.need_geo_update or b.need_geo_update
+                            or a.need_sections or b.need_sections):
+                        continue
+                    first, second = a.mesh_object, b.mesh_object
                     data = sewing.get_stitch_data()
-                    first = sewing.pattern1.mesh_object if sewing.pattern1 else None
-                    second = sewing.pattern2.mesh_object if sewing.pattern2 else None
                 except Exception:
                     # A seam whose sides cannot be resolved has nothing to draw.
                     continue
@@ -325,7 +339,11 @@ class View3DOverlay:
         # switches and object moves, and the engine's frame counter is only an
         # extra "the simulation advanced" term - the seam data itself comes from
         # the scene, so this works with no simulation at all.
-        key = (simulation_manager.frame_key(), int(bpy.context.scene.frame_current),
+        # Colour edits can happen without a change of pose or simulation frame.
+        seams = tuple((seam.global_uuid, _color_key(seam.color), seam.stitch_error)
+                      for tree in bpy.data.node_groups if tree.bl_idname == Panels.QianyiNodeTree
+                      for seam in tree.sewings)
+        key = (seams, simulation_manager.frame_key(), int(bpy.context.scene.frame_current),
                _pose_signature(objects), float(qmyi.view3d_seam_width))
         if key != self.seam_key:
             built = self._seam_segments(context)

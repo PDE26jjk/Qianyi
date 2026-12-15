@@ -31,6 +31,12 @@ by hand.
   layers are what is saved and read; the add-on has not been released, so a scene
   that has to be carried over is converted by hand.
 
+- Keep the first mesh on creation. Allow automatic rebuilds after edits
+  to be disabled independently of outline checking. Mark affected sewing
+  components pending until explicit rebuild or simulation preparation.
+- Keep drawing and picking independent of meshing. Rebind identities and
+  invalidate transient selections and draw caches across native undo/redo.
+
 ## Capabilities
 
 ### New Capabilities

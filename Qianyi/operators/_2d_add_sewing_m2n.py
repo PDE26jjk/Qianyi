@@ -273,6 +273,8 @@ class NODE_OT_add_sewing_m2n(Operator2DBase, StateOperator):
                       "start": float(self.start_distance),
                       "travel": float(self.travel)})
         if held["which"] == 1:
+            # The first side is still a draft. Only joining the two sides is undoable.
+            self.return_state = ReturnState.CANCELLED
             console.info(f"draw a many-to-many sewing: run {len(drawn)} of "
                          f"{run['length']:.1f} mm; press return to draw the side it "
                          f"is sewn to, or draw another run on this one")

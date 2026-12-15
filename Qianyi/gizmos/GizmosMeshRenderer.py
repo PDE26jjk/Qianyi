@@ -340,14 +340,8 @@ class MeshRenderer:
         self.shader.uniform_float("color", color)
         self.batch_triangle.draw(self.shader)
 
-    def draw_mesh_lines(self, selected=False, dim=False):
-        """Draw the sampled mesh lines.
-
-        `selected` is the selection made in the pattern mode while that mode is
-        active, `dim` is the same selection while another mode is active: the
-        same colour, transparent, so a selection that outlives a mode switch
-        stays visible without competing with the mode being edited.
-        """
+    def draw_mesh_lines(self, selected=False):
+        """Draw mesh lines with the active pattern selection."""
         if not self.obj or not self.batch_line or not self.shader or not self.pattern:
             return
 
@@ -358,9 +352,7 @@ class MeshRenderer:
 
         transform_matrix = self.pattern.calc_matrix()
         self._use_model_matrix(self.shader, transform_matrix)
-        if dim:
-            self.shader.uniform_float("color", (0.843, 0.596, 0.153, 0.35))
-        elif selected:
+        if selected:
             self.shader.uniform_float("color", (0.843, 0.596, 0.153, 1.0))
         else:
             self.shader.uniform_float("color", (1.0, 1.0, 1.0, 0.5))

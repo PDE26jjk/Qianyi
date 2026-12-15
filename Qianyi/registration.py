@@ -34,19 +34,34 @@ def refresh_identities_on_load(_dummy=None):
     else had touched the project.
     """
     from .model.model_data import refresh_all_uuids
+    from .model.sewing_guard import seam_error
 
+    global_data.uuid2obj.clear()
+    global_data.temp_data.clear()
     refresh_all_uuids()
+    for scene in bpy.data.scenes:  # The first hover may run in a read-only context.
+        scene.qmyi.get_temp_data()
+    # Materialize session slots before any read-only drawing or picking callback.
+    for obj in tuple(global_data.uuid2obj.values()):  # One restored RNA object per slot.
+        obj.get_temp_data()
     for tree in bpy.data.node_groups:
         if tree.bl_idname != "QianyiNodeTree":
             continue
-        # Only objects that already carry an identity are touched: a
-        # ``global_uuid`` of -1 is data that should not exist, and it is left
-        # alone rather than handed one here.
-        if tree.global_uuid != -1:
-            tree.get_temp_data()
-        for pattern in tree.patterns:
-            if pattern.global_uuid != -1:
-                pattern.get_temp_data()
+        tree.get_temp_data()
+        for pattern in tree.patterns:  # Restore owners before a draw needs them.
+            if pattern.sketch is not None and pattern.sketch.owner is None:
+                pattern.sketch.owner = pattern
+        for seam in tree.sewings:  # A saved sewing may not have been displayed yet.
+            seam.get_temp_data()
+            for side in seam.sides:
+                side.get_temp_data()
+                side.sewing = seam
+            if len(seam.sides) == 2 and any(not side.spans for side in seam.sides):
+                seam.stitch_error = seam_error(seam)
+                for side in seam.sides:  # Restore the warning without sampling geometry.
+                    if side.pattern is not None:
+                        side.pattern.sewing_error = seam.stitch_error
+                        side.pattern.mesh_error = seam.stitch_error
 
 
 def register_full():

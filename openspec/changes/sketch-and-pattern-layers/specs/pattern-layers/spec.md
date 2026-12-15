@@ -107,7 +107,7 @@ simulation payload. A write that leaves the Sketch as it was SHALL mark nothing.
 
 #### Scenario: A topology edit does no derived work
 
-- **WHEN** a vertex is moved in a Sketch used by two patterns with a mesh each
+- **WHEN** automatic rebuild is off and a vertex is moved in a Sketch used by two patterns with a mesh each
 - **THEN** the edit returns with both patterns marked, and both still show the mesh they had
 
 #### Scenario: Repeating the same value
@@ -255,7 +255,7 @@ project, and picking MUST NOT sample or otherwise change the scene.
 #### Scenario: A selected seam survives a mode switch
 
 - **WHEN** a seam is selected in the sewing mode and the editor is then in another mode
-- **THEN** that seam is drawn dimmed once, read from the side the selection holds, and no seam that is no longer there is drawn at all
+- **THEN** the selection is retained without drawing the seam until sewing mode resumes
 
 #### Scenario: A drag acts on the clicked Pattern
 
@@ -338,12 +338,9 @@ decide nothing else: a mesh and a simulation test the outline whatever it says.
 
 ### Requirement: A sewing change invalidates the patterns it links
 
-Adding, removing or changing a seam SHALL mark the section copy, the samples and
-the mesh of every Pattern in the chains the seam reaches as stale, and SHALL NOT
-rebuild them. A stale Pattern SHALL be rebuilt from its Sketch - the first section
-stage cloned again, never patched - when a consumer asks: the display path for
-what it draws, the simulation when it prepares. A seam edit SHALL therefore be
-one cheap operation, whatever the size of the connected component.
+Adding, removing or changing a seam SHALL mark the affected sewing component
+pending without triangulating. Relinking sections for validation is allowed.
+Manual rebuild or simulation preparation SHALL resolve pending work.
 
 #### Scenario: A seam edit does not rebuild meshes
 
@@ -360,24 +357,23 @@ one cheap operation, whatever the size of the connected component.
 - **WHEN** a Pattern whose section copy was cut by a linking run that has since changed is rebuilt
 - **THEN** the copy is taken from the Sketch's first stage again, so the old cuts are gone
 
-#### Scenario: A topology edit still meshes at once
+#### Scenario: A topology edit with automatic rebuilding enabled
 
-- **WHEN** a tool moves a point, divides an edge, treats a corner or deletes an element
+- **WHEN** automatic rebuilding is enabled and a tool moves a point, divides an edge, treats a corner or deletes an element
 - **THEN** every pattern that reads the Sketch the tool wrote has its mesh rebuilt before the tool returns
 
 #### Scenario: A topology tool asks the Sketch, not the chain
 
 - **WHEN** any topology tool runs on a pattern whose chain has copies
-- **THEN** it writes the Sketch once and asks the Sketch to rebuild the mesh of every pattern that reads it (`Sketch.rebuild_meshes`), so the tool itself walks no chain; only a tool that draws a preview of the whole chain - the move gesture - reads the members
+- **THEN** it writes the Sketch once and asks the Sketch to apply the rebuild policy to every pattern that reads it (`Sketch.rebuild_meshes`), so the tool itself walks no chain; only a tool that draws a preview of the whole chain - the move gesture - reads the members
 
 ### Requirement: Editing only what has to be recomputed
 
-An edit SHALL recompute only what its own kind requires. A topology edit, and a
-change of a pattern's granularity, SHALL rebuild the mesh of the patterns they changed
-before they return. A change that can move the pieces a mesh is built from without
-being a topology edit - a seam edit, whose linking run cuts sections in the patterns
-it reaches - SHALL mark that work stale instead of doing it, and SHALL NOT
-rebuild anything itself. A change that can do neither - a fabric, a placement, a
+The scene SHALL expose Auto Rebuild Mesh beside Check Self-Intersection,
+enabled by default. Creating a pattern builds its first mesh. A geometry edit
+SHALL update the affected patterns immediately only when enabled. Otherwise
+the editor SHALL retain their meshes and indicate pending work. No timer
+SHALL initiate a rebuild. A change unrelated to geometry - a fabric, a placement, a
 display setting, a collision layer, a grain direction, a simulation state -
 SHALL NOT rebuild a section or a mesh, and SHALL NOT mark one stale: the engine
 payload that carries those fields is assembled when a simulation prepares.
@@ -404,12 +400,18 @@ as the samples a mesh is built from: those are taken from the Sketch again.
 #### Scenario: A granularity change meshes that pattern
 
 - **WHEN** a pattern's granularity is changed
-- **THEN** that pattern is sampled and meshed again before the change returns, and the other members of its chain are left as they are
+- **THEN** its sewing component is marked pending and only the target is immediately remeshed when enabled. Unsewn siblings keep their meshes and granularity
 
 #### Scenario: The editor draws a stale pattern without meshing it
 
 - **WHEN** a stale pattern is drawn in a display mode that needs its mesh
-- **THEN** the mesh is rebuilt for that pattern (and only if its mesh is what is missing), not for every pattern of its chain
+- **THEN** the editor draws the last mesh and current outline without sampling, rebuilding or resolving new stitches against old mesh indices
+
+#### Scenario: Explicit refresh and native undo
+
+- **WHEN** the user requests a rebuild or prepares simulation after deferred edits
+- **THEN** pending meshes and stitches are synchronized before use, or invalid input is reported
+- **AND** undo and redo restore identities across projects and discard obsolete picks, overlays and pending tool previews
 
 #### Scenario: The saved samples are the ones the mesh was built from
 
@@ -422,7 +424,7 @@ A seam SHALL be defined on the patterns it joins: each side SHALL name the
 Pattern, the Sketch element it runs along and a position on that element. The
 stitch walk of a seam - its sections, link identities and stitch pairs - is
 derived data of those patterns and SHALL be rebuilt when either pattern is marked.
-A side whose named element no longer exists in the Sketch it reads SHALL be
+A span whose endpoint no longer exists in the Sketch it reads SHALL be
 dropped in the rebuild and reported, and the seam SHALL NOT be
 left pointing at geometry that is gone.
 
@@ -434,7 +436,7 @@ left pointing at geometry that is gone.
 #### Scenario: A seam whose edge is deleted
 
 - **WHEN** an edit removes the edge a seam side names
-- **THEN** that side is dropped, the seam is reported, and no later read fails on it
+- **THEN** only invalid spans are dropped and reported, survivors are matched proportionally and an empty side is flagged as incomplete
 
 #### Scenario: A seam between two patterns of one Sketch
 

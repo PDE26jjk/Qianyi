@@ -40,7 +40,7 @@ elsewhere.
   selection. An instance or mirror copy carries no seams.
 - Keep the editor's mode-based structure, but remove its cost: picking a tool
   puts the editor into the mode that tool works in, and a selection survives a
-  mode change (it is drawn dimmed while another mode is active). A unified
+  mode change (only the active selection is highlighted). A unified
   selection model was considered and rejected - see `design.md`.
 - Make the geometry commands act on the current selection and keep them
   re-runnable, so Blender's own **adjust last operation** pattern can change a
@@ -51,6 +51,9 @@ elsewhere.
 
 Pleat commands are deliberately **not** in this change: folding an internal line
 needs the engine to carry an angle on that line, and it does not do so yet.
+
+- When deleting geometry, remove only lost spans, remap surviving runs
+  proportionally and flag a seam whose side became empty.
 
 ## Capabilities
 

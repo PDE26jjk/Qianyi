@@ -269,24 +269,6 @@ def refresh_ids(pattern) -> None:
         pattern.refresh_collection_uuid(line.edges)
 
 
-def drop_sewings_on(project, chains, report) -> int:
-    """Drop every seam that sat on an edge this merge removes, and count them."""
-    wanted = {int(chains[chain_index][0][index].global_uuid)
-              for chain_index, index in report["edge_removals"]}
-    dropped = 0
-    for sewing in project.sewings:  # loop: one seam per pass
-        sides = (sewing.side1, sewing.side2)
-        if any(int(span.line1_uuid) in wanted or int(span.line2_uuid) in wanted
-               for side in sides
-               # loop: one drawn run of each side per pass
-               for span in side.spans):
-            sewing.impacted = True
-            dropped += 1
-    if dropped:
-        project.remove_impacted_sewings()
-    return dropped
-
-
 def _flag_selection(pattern, objs) -> None:
     """Mark what the selection names on this pattern: a point, or an edge and its ends."""
     for vertex in pattern.vertices:
@@ -345,18 +327,20 @@ class NODE_OT_merge_connected(Operator2DBase):
             report["pattern"] = pattern
             prepared.append(report)
         merged, keeps, gone = 0, [], []
+        removed_edges = set()
         for report in prepared:
             pattern = report["pattern"]
             chains = chains_of(pattern)
             # What leaves the pattern, named before it goes: the edges inside the
             # runs, the points that were merged away, and the control points of
             # the spline edges that were merged into one.
-            gone.extend(int(chains[chain_index][0][index].global_uuid)
-                        for chain_index, index in report["edge_removals"])
+            lost_edges = [int(chains[chain_index][0][index].global_uuid)
+                          for chain_index, index in report["edge_removals"]]
+            gone.extend(lost_edges)
+            removed_edges.update(lost_edges)
             gone.extend(uuid_value for _index, uuid_value in report["vertex_removals"])
             gone.extend(uuid_value for merge in report["splines"]
                         for uuid_value, _index in merge["removed"])
-            drop_sewings_on(project, chains, report)
             apply_merges(pattern, report)
             pattern.refresh_collection_uuid(pattern.vertices)
             pattern.refresh_collection_uuid(pattern.edges)
@@ -366,7 +350,6 @@ class NODE_OT_merge_connected(Operator2DBase):
             # sent from it - and so is the mesh step: all of them are meshed.
             sketch = pattern.require_sketch()
             sketch.geometry_written()
-            sketch.rebuild_meshes()
             keeps.extend(global_data.get_obj_by_uuid(merge["keep_uuid"], check_uuid=False)
                          for merge in report["merges"])
             keeps.extend(global_data.get_obj_by_uuid(merge["keep_uuid"], check_uuid=False)
@@ -374,6 +357,11 @@ class NODE_OT_merge_connected(Operator2DBase):
             merged += len(report["merges"]) + len(report["splines"])
         if not merged:
             return {'CANCELLED'}
+        dropped = project.drop_spans_on_edges(removed_edges)
+        if dropped:
+            self.report({'WARNING'}, "Removed sewing spans: " + "; ".join(dropped))
+        for plan in prepared:  # Mesh each edited Sketch after pruning its seam spans.
+            plan["pattern"].require_sketch().rebuild_meshes()
         project.forget_selected(gone)
         select_vertices(project, [vertex for vertex in keeps if vertex is not None])
         project.clear_edge_finder()

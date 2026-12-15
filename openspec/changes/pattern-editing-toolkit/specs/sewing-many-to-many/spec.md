@@ -265,6 +265,7 @@ spans SHALL be reported as incomplete rather than silently stitching nothing.
 - **WHEN** an edge used by a span is deleted
 - **THEN** the span is removed and reported, the rest of the seam keeps
   stitching, and the user is told which span was dropped
+- **AND** the surviving spans retain their order and direction and are paired again by their new total lengths. A continuous run with surviving endpoints remains if the path between them is valid.
 
 #### Scenario: Degenerate side
 

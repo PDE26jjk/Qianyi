@@ -1,31 +1,29 @@
 import bpy
-import numpy as np
 from bpy.types import Operator, Context
 from bpy.utils import register_classes_factory
 
 from ..declarations import Operators
-from ..model.pattern import Pattern
 from ..utilities.node_tree import get_active_node_tree
 
 
 class NODE_OT_qmyi_generate_all_mesh(Operator):
-    """generate-all_mesh"""
+    """Synchronize pattern meshes and their linked sewing grids"""
     bl_idname = Operators.GenerateAllMesh
-    bl_label = "GenerateAllMesh"
+    bl_label = "Rebuild Meshes"
     bl_options = {'REGISTER', 'UNDO'}
+
+    pending_only: bpy.props.BoolProperty(default=False, options={'SKIP_SAVE', 'HIDDEN'})
 
     @classmethod
     def poll(cls, context: Context):
         return get_active_node_tree(context) is not None
 
-    def invoke(self, context, event):
+    def execute(self, context):
         project = get_active_node_tree(context)
-        for p in project.patterns:
-            p.mark_geometry_changed()
-        project.calc_all_sewings_sections()
-        for p in project.patterns:
-            p.calc_mesh_edge_points()
-            p.generate_mesh(force=True)
+        project.rebuild_pending_meshes(force_all=not self.pending_only)
+        for pattern in project.patterns:  # Report each rejected outline in the operator.
+            if pattern.is_invalid:
+                self.report({'WARNING'}, f"{pattern.name}: {pattern.mesh_error or 'invalid outline'}")
         context.area.tag_redraw()
         return {"FINISHED"}
 

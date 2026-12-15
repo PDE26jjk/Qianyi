@@ -10,7 +10,7 @@ The line is a chain, and the two ends ask for a span of it: what lies before the
 span's start and after its end is outside the pattern and goes. The pieces that
 stay keep their own identity, so a seam that named one of them still names it; a
 seam on a piece an end was cut into is re-aimed at the point of the new piece
-closest to where it was; and a seam on a piece that went is dropped and named.
+closest to where it was; and spans on removed pieces are dropped and named.
 The points of the pattern are the line's own: the span's two ends are written
 onto the line's own end points, and the points of the pieces that went leave the
 pool with them.
@@ -97,8 +97,8 @@ def describe(report) -> str:
         message += ", moving them " + " and ".join(moved)
     if report["dropped_pieces"]:
         message += f", {report['dropped_pieces']} piece(s) of it went"
-    if report["dropped_sewings"]:
-        message += f", dropped {report['dropped_sewings']} seam(s)"
+    if report["removed_spans"]:
+        message += ", removed " + "; ".join(report["removed_spans"])
     if report["sewings_moved"]:
         message += f", {report['sewings_moved']} seam end(s) followed"
     return message
@@ -280,18 +280,9 @@ def plan_fit(line, polygon, mode) -> dict:
             "span": (span_from, span_to)}
 
 
-def drop_pieces(pattern, line, indices) -> int:
-    """Take these pieces out of the line, with the points nothing uses any more.
-
-    A seam on one of them has nothing left to name, so it is dropped and counted;
-    a seam on a piece that stays is untouched, because the pieces that stay are
-    the very edges they were.
-    """
+def drop_pieces(pattern, line, indices) -> None:
+    """Remove the discarded edges and orphan vertices before remapping the surviving ends."""
     gone = [line.edges[index] for index in indices]
-    seam_ends = pattern_geometry._sewing_ends_on(
-        pattern, [(edge.global_uuid, piece_points(edge)) for edge in gone])
-    for end in seam_ends:  # loop: one seam end per dropped piece
-        pattern.project.sewings[end["sewing"]].impacted = True
     pool = {int(edge.vertex_index[slot]) for edge in gone for slot in (0, 1)}
     for index in sorted(indices, reverse=True):  # loop: one dropped piece per index
         line.edges.remove(index)
@@ -308,7 +299,6 @@ def drop_pieces(pattern, line, indices) -> int:
     pattern.refresh_collection_uuid(pattern.vertices)
     for other in pattern.internal_lines:
         pattern.refresh_collection_uuid(other.edges)
-    return len({end["sewing"] for end in seam_ends})
 
 
 def fit_line(pattern, line, *, mode="EXTEND") -> dict:
@@ -349,7 +339,9 @@ def fit_line(pattern, line, *, mode="EXTEND") -> dict:
     if len(kept) < 2 or (first_piece != last_piece and len(last_part) < 2):
         raise GeometryRefused("that line has nothing left to write")
 
-    dropped = drop_pieces(pattern, line, gone) if gone else 0
+    removed = {line.edges[i].global_uuid for i in gone}
+    if gone:
+        drop_pieces(pattern, line, gone)
     if first_piece == last_piece:
         edge = line.edges[0]
         pattern.sketch.set_vertex_position(int(edge.vertex_index[0]),
@@ -375,13 +367,13 @@ def fit_line(pattern, line, *, mode="EXTEND") -> dict:
             np.asarray(edge.render_points, dtype=np.float64)))]
          for edge in {line.edges[0], line.edges[len(line.edges) - 1]}},
         trimmed=True)
-    pattern.project.remove_impacted_sewings()
     pattern.mark_geometry_changed()
+    dropped = pattern.project.drop_spans_on_edges(removed)
     pattern.require_sketch().rebuild_meshes()
     pattern.project.clear_edge_finder()
     return {"pattern": pattern.name, "mode": mode,
             "moved": (first["moved"], back["moved"]), "dropped_pieces": len(gone),
-            "dropped_sewings": dropped, "sewings_moved": moved,
+            "dropped_sewings": 0, "removed_spans": dropped, "sewings_moved": moved,
             "edges": [line.edges[index].global_uuid for index in range(len(line.edges))]}
 
 

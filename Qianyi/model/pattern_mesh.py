@@ -5,7 +5,6 @@ import numpy as np
 import bpy
 
 from ..utilities.console import console_print, console
-from mathutils import Vector
 from math import radians
 
 # from mathutils.geometry import delaunay_2d_cdt
@@ -284,10 +283,8 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
             stamp = _mark(f"mix attributes ({selected_attrs.shape[1]} values per vertex)",
                           stamp)
             if scale_data is not None:
-                scale_center, scale_factor = scale_data["center"], scale_data["factor"]
-                local_center = mesh_obj.matrix_world.inverted() @ scale_center
-                cx = np.array(local_center, dtype=np.float32)
-                map_vertices = cx + (map_vertices - cx) * scale_factor
+                scale_factor, offset = scale_data
+                map_vertices = map_vertices * scale_factor + np.asarray(offset, dtype=np.float32)
         if old_uv is not None and res_index is not None:
             # The UV is one more per-vertex attribute, carried by the very same
             # weights the simulated vertices are: it follows the fabric wherever

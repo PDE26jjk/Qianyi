@@ -266,7 +266,7 @@ class SewingRenderer(BaseRenderer):
         Drawing a batch that is not there raises inside the draw callback on
         every frame, which is what takes the editor's own drawing down with it.
         """
-        if self.batch_edges1:
+        if self.batch_edges1 or self.batch_edges2:
             return True
         sewing = self.sewing
         if sewing is None:
@@ -277,7 +277,7 @@ class SewingRenderer(BaseRenderer):
         except ValueError as refused:
             console.warning("sewing renderer:", refused)
             return False
-        return bool(self.batch_edges1)
+        return bool(self.batch_edges1 or self.batch_edges2)
 
     def update_batch_edges(self, render_points1, render_points2):
         """One batch per drawn span, for both sides."""
@@ -289,9 +289,10 @@ class SewingRenderer(BaseRenderer):
         self.batch_edges2 = [batch_for_shader(self.shader, 'LINE_STRIP',
                                               {"pos": points})
                              for points in render_points2]
+        self.batch_stitch_lines = None
         p1 = self.sewing.pattern1
         p2 = self.sewing.pattern2
-        if p1 is None or p2 is None:
+        if not render_points1 or not render_points2 or p1 is None or p2 is None:
             # A seam whose pattern is gone has nothing to draw; the seam is what
             # the editor drops, this only keeps the frame alive until it does.
             return
@@ -306,12 +307,7 @@ class SewingRenderer(BaseRenderer):
         )
 
     def draw(self, dashed_line=False, alpha=1.0):
-        """Draw both halves of this seam in the seam's own colour.
-
-        `alpha` below 1 is how a seam selected in the sewing mode is drawn
-        while another mode is active: the same chain, dimmed, so the selection
-        stays visible.
-        """
+        """Draw the remaining spans even when one side needs repair."""
         if not self.shader:
             return
         if not self.ensure_batch():

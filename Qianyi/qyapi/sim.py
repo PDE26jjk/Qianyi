@@ -111,6 +111,9 @@ def _invalid_patterns():
 
 
 def _refuse_invalid(invalid, action):
+    broken = [f"{p.name}: {p.sewing_error}" for p in invalid if p.sewing_error]
+    if broken:
+        raise QyapiError(f"{action} not started: repair incomplete or invalid seams", tuple(broken))
     names = ", ".join(pattern.name or "(unnamed pattern)" for pattern in invalid)
     raise QyapiError(
         f"{action} not started: {len(invalid)} pattern outline(s) intersect themselves",
@@ -221,7 +224,11 @@ def prepare(solver=None, parameters=None, step_h=None):
         raise QyapiError(f"step_h must be positive, got {step_h}")
 
     engine = _apply_parameters(str(solver), values)
-    manager.setup_data()
+    try:
+        manager.setup_data()
+    except ValueError as error:
+        _session.clear()
+        raise QyapiError(str(error)) from error
     manager.simulator = engine
     engine.input_data({"mesh_list": manager.simulated_objects, "sewings": manager.sewings})
 
@@ -389,6 +396,9 @@ def start():
         panel.apply_on_start = False
     try:
         started = manager.start_simulation()
+    except ValueError as error:
+        _session.clear()
+        raise QyapiError(str(error)) from error
     finally:
         if panel is not None and restore is not None:
             panel.apply_on_start = restore
@@ -485,6 +495,20 @@ def _plain(value):
     if isinstance(value, np.generic):
         return value.item()
     return value
+
+
+def invalidate_after_undo():
+    """Detach the old payload without writing to restored Blender meshes."""
+    manager = simulation_manager
+    if manager.running:
+        manager.stop_simulation()
+        manager.stop_simulation_with_animation()
+    manager.stop_play_cache()
+    manager.simulated_objects.clear()
+    manager.world_matrixs.clear()
+    manager.sewings.clear()
+    manager.colored_objects.clear()
+    _session.clear()
 
 
 def reset():

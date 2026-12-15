@@ -144,6 +144,10 @@ def refresh_all_uuids():
             count += register_uuid(fabric)
         for sewing in project.sewings:
             count += register_uuid(sewing)
+            for side in sewing.sides:  # The sewing selection stores side UUIDs.
+                count += register_uuid(side)
+        for generator in project.generators:  # A restored component may be queried before drawing.
+            count += register_uuid(generator)
         # The geometry is the Sketches': a pattern reads it through the Sketch it
         # names, so registering the patterns' elements here would register the
         # same objects twice - and would ask a pattern for a Sketch before the

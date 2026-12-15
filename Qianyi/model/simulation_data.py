@@ -80,7 +80,12 @@ class SimulationProps(PropertyGroup):
                 return
             self.enable_free_simulation = False
             self.play_frame_cache = False
-            if not simulation_manager.start_simulation_with_animation():
+            try:
+                started = simulation_manager.start_simulation_with_animation()
+            except ValueError as error:
+                report_error(str(error), ("Check the pending patterns and sewing spans.",))
+                started = False
+            if not started:
                 _reset_in_progress = True
                 try:
                     self.simulation_with_animation = False

@@ -21,6 +21,9 @@ class QY_PT_simulation_object(VIEW_3D_PT_qmyi_base):
                 try:
                     pattern = props.pattern
                     layout.label(text=f"pattern: {pattern.name}")
+                    layout.prop(pattern, "simulation_state")
+                    if pattern.simulation_state == 'STIFFENED':
+                        layout.prop(pattern, "stiffness_scale")
                     layout.prop(pattern,"collision_layer")
                     layout.prop(pattern, "pressure")
                     fabric = pattern.fabric

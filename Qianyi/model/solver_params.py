@@ -97,7 +97,7 @@ PARAMETERS = (
     ParameterSpec("pd_iters", "Outer iterations", INT, 5, 1, 100, "Solver"),
     ParameterSpec("linear_iters", "Linear iterations", INT, 2, 1, 50, "Solver"),
     ParameterSpec("pd_hessian_every", "Assemble every N", INT, 1, 1, 10, "Solver",
-                  "Chord / modified Newton: reuse the assembled Hessian for N-1 iterations"),
+                  "Chord / modified Newton: reuse the assembled Hessian for N-1 iterations; 2 is a faster experimental setting"),
     ParameterSpec("linear_solver_type", "Linear solver", ENUM, 0, group="Solver",
                   description="Block Jacobi diverges on non-diagonally-dominant meshes",
                   items=LINEAR_SOLVERS),

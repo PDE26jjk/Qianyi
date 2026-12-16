@@ -114,6 +114,9 @@ def build_object_payload(obj, depsgraph, ensure_shape_keys=True):
               'object_type': 0 if is_cloth else 1}
     if is_cloth:
         pattern: Pattern = sim_props.pattern
+        simulation_state = str(getattr(pattern, "simulation_state", "SIMULATE"))
+        if simulation_state == "EXCLUDED":
+            return None
         fabric = pattern.fabric
         result['collision_layer'] = pattern.collision_layer
         result['grain_dir'] = pattern.grain_dir
@@ -127,10 +130,18 @@ def build_object_payload(obj, depsgraph, ensure_shape_keys=True):
         result['granularity'] = pattern.granularity
         result['thickness'] = fabric.thickness
         result['friction'] = fabric.friction
-        result['stretch'] = np.array(fabric.stretch, dtype=np.float32)
-        result['bending'] = np.array(fabric.bending, dtype=np.float32)
-        result['fixed_vertices'] = sim_props.get_vertex_group_weight(sim_props.fix_pin_group_name)
+        scale = float(getattr(pattern, "stiffness_scale", 1.0))
+        if simulation_state != "STIFFENED":
+            scale = 1.0
+        result['stretch'] = np.array(fabric.stretch, dtype=np.float32) * scale
+        result['bending'] = np.array(fabric.bending, dtype=np.float32) * scale
+        fixed = sim_props.get_vertex_group_weight(sim_props.fix_pin_group_name)
+        if simulation_state == "FROZEN":
+            fixed = np.ones_like(fixed, dtype=np.float32)
+        result['fixed_vertices'] = fixed
         result['attached_vertices'] = sim_props.get_vertex_group_weight(sim_props.attach_pin_group_name)
+        result['simulation_state'] = simulation_state.lower()
+        result['stiffness_scale'] = scale
     else:
         result['collision_layer'] = sim_props.collision_layer
         result['normals'] = normals

@@ -107,6 +107,9 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
         col.prop(pattern, "rotation")
         col.prop(pattern, "grain_dir")
         col.prop(pattern, "pressure")
+        col.prop(pattern, "simulation_state")
+        if pattern.simulation_state == 'STIFFENED':
+            col.prop(pattern, "stiffness_scale")
         col.prop(context.scene.qmyi, "show_grain_dir")
         row = layout.row(align=True)
         row.operator_context = 'INVOKE_REGION_WIN'

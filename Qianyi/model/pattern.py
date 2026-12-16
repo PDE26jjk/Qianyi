@@ -163,6 +163,25 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         description="Normal load on this panel in pascals. Positive pushes out of the pattern front. "
                     "Applied at the next PDNewton simulation start",
         default=0.0, soft_min=-100.0, soft_max=100.0, precision=3, options=set())
+    simulation_state: EnumProperty(
+        name="Simulation State",
+        description="How this pattern participates in the cloth simulation",
+        items=(
+            ("SIMULATE", "Simulate", "Solve this pattern normally"),
+            ("EXCLUDED", "Excluded", "Leave this pattern out of the solve and collision scene"),
+            ("FROZEN", "Frozen", "Keep this pattern fixed while it remains a collider"),
+            ("STIFFENED", "Stiffened", "Solve this pattern with its stiffness multiplier"),
+        ),
+        default="SIMULATE",
+    )
+    stiffness_scale: FloatProperty(
+        name="Stiffness Scale",
+        description="Per-pattern multiplier used by the stiffened simulation state",
+        default=1.0,
+        min=1.0,
+        max=100.0,
+        precision=3,
+    )
     generator_uuid: IntProperty(
         name="Generator",
         description="Generator that produced this pattern; -1 for a hand-drawn pattern.",
@@ -1306,6 +1325,8 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         new_pattern.grain_dir = self.grain_dir
         new_pattern.collision_layer = self.collision_layer
         new_pattern.pressure = self.pressure
+        new_pattern.simulation_state = self.simulation_state
+        new_pattern.stiffness_scale = self.stiffness_scale
         new_pattern.fabric_uuid = self.fabric_uuid
         new_pattern.granularity = self.granularity
         new_pattern.is_mirror = bool(self.is_mirror) ^ bool(mirror)

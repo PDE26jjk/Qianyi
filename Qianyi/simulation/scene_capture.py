@@ -116,6 +116,8 @@ def _object_json(entry, index, arrays):
             "friction": float(entry['friction']),
             "stretch": [float(v) for v in np.asarray(entry['stretch'], dtype=np.float32).reshape(-1)],
             "bending": [float(v) for v in np.asarray(entry['bending'], dtype=np.float32).reshape(-1)],
+            "simulation_state": str(entry.get("simulation_state", "simulate")),
+            "stiffness_scale": float(entry.get("stiffness_scale", 1.0)),
             "fixed_vertex_count": int(np.count_nonzero(entry['fixed_vertices'])),
             "attached_vertex_count": int(np.count_nonzero(entry['attached_vertices'])),
         })

@@ -389,6 +389,23 @@ def set_pressure(name, pressure_pa, project=None):
     return address.jsonify(_edit_result(pattern, "set_pressure"))
 
 
+def set_simulation_state(name, state, stiffness_scale=None, project=None):
+    """Set simulate, excluded, frozen or stiffened state for one pattern."""
+    project = address.project_or_refuse(project)
+    pattern = address.pattern_or_refuse(project, name)
+    value = str(state).upper()
+    if value not in {"SIMULATE", "EXCLUDED", "FROZEN", "STIFFENED"}:
+        raise QyapiError("state must be SIMULATE, EXCLUDED, FROZEN or STIFFENED")
+    pattern.simulation_state = value
+    if stiffness_scale is not None:
+        value_scale = float(stiffness_scale)
+        if not np.isfinite(value_scale) or value_scale < 1.0 or value_scale > 100.0:
+            raise QyapiError("stiffness_scale must be finite and in [1, 100]")
+        pattern.stiffness_scale = value_scale
+    address.write_done(f"set simulation state on {pattern.name}")
+    return address.jsonify(_edit_result(pattern, "set_simulation_state"))
+
+
 def transform(name, anchor=None, rotation=None, grain_dir=None, collision_layer=None,
               mirror=None, project=None):
     """Place the pattern: anchor (millimetres), angles (radians), layer and mirror."""
@@ -535,6 +552,8 @@ def _summary(pattern, position):
         "granularity_mm": float(pattern.granularity),
         "collision_layer": int(pattern.collision_layer),
         "pressure_pa": float(pattern.pressure),
+        "simulation_state": str(pattern.simulation_state).lower(),
+        "stiffness_scale": float(pattern.stiffness_scale),
         "fabric": address.fabric_name(pattern),
         "mesh_object": mesh.name if mesh is not None else None,
         "mesh_vertices": len(mesh.data.vertices) if mesh is not None else 0,

@@ -23,7 +23,8 @@ Layout of a package directory
       addresses them (cloth first, then obstacles). Per object: name, type,
       counts, ``world_matrix`` (row-major, 16 floats), ``collision_layer``,
       ``mass``, and for cloth ``grain_dir``, ``granularity``, ``thickness``,
-      ``friction``, ``stretch``, ``bending`` and the fixed/attached vertex
+      ``friction``, ``stretch``, ``bending``, optional signed ``pressure``
+      (Pa, after reflection correction) and the fixed/attached vertex
       counts. ``array_keys`` names the arrays that belong to it.
     - ``sewings``: one entry per sewing chain, with ``patterns`` (the two cloth
       object indices the stitches join), ``stitch_count`` and ``array_key``.

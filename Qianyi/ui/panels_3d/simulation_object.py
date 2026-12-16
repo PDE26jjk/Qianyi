@@ -22,6 +22,7 @@ class QY_PT_simulation_object(VIEW_3D_PT_qmyi_base):
                     pattern = props.pattern
                     layout.label(text=f"pattern: {pattern.name}")
                     layout.prop(pattern,"collision_layer")
+                    layout.prop(pattern, "pressure")
                     fabric = pattern.fabric
                     # assert fabric is not None
                     # console.print( pattern ,pattern.fabric_uuid)

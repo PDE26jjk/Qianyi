@@ -224,10 +224,12 @@ def prepare(solver=None, parameters=None, step_h=None):
         raise QyapiError(f"step_h must be positive, got {step_h}")
 
     engine = _apply_parameters(str(solver), values)
+    # A new payload starts a new run, including when preparation fails
+    # after rebinding the solver. Never report totals from the old run.
+    _session.clear()
     try:
         manager.setup_data()
     except ValueError as error:
-        _session.clear()
         raise QyapiError(str(error)) from error
     manager.simulator = engine
     engine.input_data({"mesh_list": manager.simulated_objects, "sewings": manager.sewings})
@@ -256,7 +258,8 @@ def _payload_summary(manager, solver, values, solver_source, parameters_source, 
         triangles += len(entry["triangles"]) // 3
     stitches = 0
     for sewing in manager.sewings:
-        stitches += len(sewing["stitches"]) // 2
+        # Each row is already one pair of mesh vertex indices.
+        stitches += len(sewing["stitches"])
     return {
         "solver": str(solver),
         "solver_source": solver_source,

@@ -103,7 +103,7 @@ def _create_internal_seams(project, generator) -> int:
         pattern = global_data.get_obj_by_uuid(output.pattern_uuid, check_uuid=False)
         if pattern is not None:
             patterns[output.slot] = pattern
-    created = 0
+    pairs = []
     # Deliberate loop: one sewing per declared seam pair.
     for seam in spec.seams:
         first = patterns.get(seam.pattern_a)
@@ -114,9 +114,8 @@ def _create_internal_seams(project, generator) -> int:
         edge_b = _edge_named(second, seam.edge_b)
         if edge_a is None or edge_b is None:
             continue
-        if project.add_sewing1to1(edge_a, edge_b, reverse=seam.reverse,
-                                  pattern1=first, pattern2=second) is not None:
-            created += 1
+        pairs.append((first, edge_a, second, edge_b, seam.reverse))
+    created = project.add_component_seams(pairs)
     if created:
         console.print(f"generator '{generator.name}': {created} internal seam(s)")
     return created
@@ -330,11 +329,12 @@ def _sewing_index(project) -> dict:
     """
     index: dict[int, list[int]] = {}
     # Deliberate Python loop: one index entry per sewing side.
-    for sewing in project.sewings:
+    for position, sewing in enumerate(project.sewings):
         for side in sewing.sides:
             for span in side.spans:  # loop: one drawn run of that side per step
-                index.setdefault(span.line1_uuid, []).append(sewing.get_index())
-                index.setdefault(span.line2_uuid, []).append(sewing.get_index())
+                index.setdefault(span.line1_uuid, []).append(position)
+                if span.line2_uuid != span.line1_uuid:
+                    index.setdefault(span.line2_uuid, []).append(position)
     return index
 
 
@@ -392,7 +392,7 @@ def _remap_sewings(project, snapshot, pattern, override: dict | None = None,
                 if (span.line1_uuid in match and first is None) or (
                         span.line2_uuid in match and second is None):
                     side.spans.remove(span_index)
-                    dropped.append((sewing.get_index(), span_index))
+                    dropped.append((position, span_index))
                     continue
                 changed = False
                 if first is not None and first != span.line1_uuid:
@@ -403,7 +403,7 @@ def _remap_sewings(project, snapshot, pattern, override: dict | None = None,
                     changed = True
                 remapped += 1 if changed else 0
             if not len(side.spans):
-                emptied.add(sewing.get_index())
+                emptied.add(position)
 
     if dropped:
         project.refresh_collection_uuid(project.sewings)

@@ -1,4 +1,5 @@
 import ctypes
+import hashlib
 import time
 
 import numpy as np
@@ -153,6 +154,81 @@ def mirror_pattern_uv(mesh) -> bool:
     return True
 
 
+def _map_pin_weights(weights, old_xy, triangles, query, faces, source):
+    """Carry painted regions and isolated point constraints through one remesh."""
+    mapped = weights[source]
+    # A connected group covers material. A single marked vertex instead
+    # represents one attachment, even when the new grid is much finer.
+    active = weights > 0
+    isolated = active.copy()
+    isolated[triangles[np.count_nonzero(active[triangles], axis=1) >= 2]] = False
+    if not np.any(isolated):
+        return mapped
+
+    mapped[isolated[source]] = 0
+    # Reuse the inverse map: only samples in an incident old triangle can
+    # inherit its isolated pin. Pick one by distance in material space, not
+    # by vertex order. A deleted region may have no remaining candidate.
+    targets, corners = np.nonzero(isolated[faces])
+    if targets.size:
+        parents = faces[targets, corners]
+        delta = old_xy[parents] - query[targets]
+        distance_sq = np.einsum("ij,ij->i", delta, delta)
+        order = np.lexsort((distance_sq, parents))
+        chosen = order[np.r_[True, np.diff(parents[order]) != 0]]
+        np.maximum.at(mapped, targets[chosen], weights[parents[chosen]])
+    return mapped
+
+
+def _curve_layout(pattern):
+    sizes = np.array([pattern.mesh_edge_point_outer_size,
+                      *[pattern.line_sizes[i] for i in range(len(pattern.internal_lines))]],
+                     dtype=np.int32)
+    holes = np.array([0, *[line.is_hole for line in pattern.internal_lines]], dtype=np.int32)
+    return sizes, holes
+
+
+def _mesh_signature(pattern, basis, triangles):
+    """Identify the sampler inputs and the *ordered* material mesh they produced."""
+    import Qianyi_DP
+
+    digest = hashlib.blake2b(digest_size=20, person=b"QY-mesh-v1")
+    options = (getattr(Qianyi_DP, "__version__", ""), triangulator_choice(),
+               float(pattern.granularity), bool(pattern.is_mirror))
+    digest.update(repr(options).encode())
+    # The simulated shape, UVs and pin weights belong to the user. None
+    # affects the tessellation, and none should be reprojected on a cache hit.
+    for array in (pattern.mesh_edge_points, pattern.mesh_edge_point_indices,
+                  *_curve_layout(pattern), np.asarray(basis, dtype=np.float32),
+                  np.asarray(triangles, dtype=np.int32).reshape(-1, 3)):
+        array = np.ascontiguousarray(array)
+        digest.update(repr((array.shape, array.dtype.str)).encode())
+        digest.update(array)
+    return digest.hexdigest()
+
+
+def restore_saved_mesh(pattern):
+    """Restore a cold session's triangle cache only for a verified mesh."""
+    obj = pattern.mesh_object
+    if not pattern.mesh_signature or obj is None or obj.type != 'MESH':
+        return False
+    props = obj.qmyi_simulation_props
+    mesh = obj.data
+    if (props.pattern_uuid != pattern.global_uuid or mesh.shape_keys is None
+            or props.simulation_key_name not in mesh.shape_keys.key_blocks
+            or not mesh.polygons or len(mesh.loops) != 3 * len(mesh.polygons)):
+        return False
+    basis = props.get_pattern_vertices()
+    if basis is None:
+        return False
+    triangles = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get("vertex_index", triangles)
+    if _mesh_signature(pattern, basis, triangles) != pattern.mesh_signature:
+        return False
+    pattern.mesh_triangles = triangles.reshape(-1, 3)
+    return True
+
+
 def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
     points = pattern.mesh_edge_points
     if len(points) < 3:
@@ -182,13 +258,7 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
     # sampling_points = taichi_mgr.execute(sample_points,edge_points, next_point, granularity).result()
     import Qianyi_DP as qydp
     geometry = qydp.geometry
-    is_holes = np.array((0, *[il.is_hole for il in pattern.internal_lines]), dtype=np.int32)
-    # The size of each curve's sample run: the outline's first, then one per
-    # internal line. Both live on the pattern, because the samples do.
-    curve_sizes = np.array([pattern.mesh_edge_point_outer_size,
-                            *[pattern.line_sizes[index]
-                              for index in range(len(pattern.internal_lines))]],
-                           dtype=np.int32)
+    curve_sizes, is_holes = _curve_layout(pattern)
     all_points, triangles = geometry.sample_points(edge_points, pattern.mesh_edge_point_indices,
                                                    curve_sizes, is_holes, float(granularity),
                                                    triangulator=triangulator_choice())
@@ -215,8 +285,7 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
     res_index = None
     res_weight = None
     tris = None
-    topo_nochanged = False
-    old_vertex_group = None
+    pin_groups = {}
     if mesh_obj is None:
         mesh = bpy.data.meshes.new("DistMesh2D_Mesh")
         mesh_obj = bpy.data.objects.new("DistMesh2D_Object", mesh)
@@ -224,9 +293,11 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
     else:
         mesh = mesh_obj.data
         sim_props = mesh_obj.qmyi_simulation_props
-        if len(all_points) == len(mesh.vertices):
-            topo_nochanged = True
-            old_vertex_group = sim_props.get_vertex_group_weight(sim_props.fix_pin_group_name)
+        for key in (sim_props.fix_pin_group_name, sim_props.attach_pin_group_name):
+            if key in mesh_obj.vertex_groups:
+                weights = sim_props.get_vertex_group_weight(key)
+                if np.any(weights):
+                    pin_groups[key] = weights
         # What this mesh holds right now is the source of everything carried
         # across the rebuild, so all of it is read before the geometry is
         # cleared - the clear takes the UV layer with it. The positions come
@@ -267,6 +338,16 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
             res_index, res_weight = geometry.find_map_weight(old_pattern_vertices, tris, query,
                                                              map_bounds=scale_data is not None)
             stamp = _mark("find_map_weight (old triangles -> new points)", stamp)
+            if pin_groups and not np.array_equal(old_pattern_vertices, query):
+                # The sampler can reorder points even when the count stays the
+                # same. Use the strongest material corner for painted groups:
+                # blending even a small weight can enable a new solver pin.
+                faces = tris[res_index]
+                source = faces[np.arange(len(query)), np.argmax(res_weight, axis=1)]
+                pin_groups = {
+                    key: _map_pin_weights(weights, old_pattern_vertices, tris, query, faces, source)
+                    for key, weights in pin_groups.items()
+                }
             # The layer the mesh holds now is what the carry maps, and the loop
             # order it is folded back from is the same triangles, so neither
             # needs a read of its own.
@@ -416,8 +497,10 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
     sim_props = mesh_obj.qmyi_simulation_props
     if map_vertices is not None:
         sim_props.set_simulation_vertices(map_vertices)
-    if topo_nochanged and old_vertex_group is not None: # todo map it
-        sim_props.set_vertex_group_weight(sim_props.fix_pin_group_name, old_vertex_group)
+    for key, weights in pin_groups.items():
+        if len(weights) == num_vertices:
+            sim_props.set_vertex_group_weight(key, weights)
 
+    pattern.mesh_signature = _mesh_signature(pattern, all_points, triangles)
     return mesh_obj
 

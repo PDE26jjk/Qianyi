@@ -17,6 +17,19 @@ from ..utilities.report import report_error
 from .task_manager import task_mgr
 
 
+def animation_frame_timing(scene):
+    """Split one timeline frame into equal engine calls, including fractional FPS."""
+    frame_dt = scene.render.fps_base / scene.render.fps
+    props = scene.qmyi
+    limit = props.solver.step_h if props.simulation.animation_use_solver_step else 0.001
+    updates = max(1, math.ceil(frame_dt / limit))
+    # Blender and the engine store step_h in single precision. At an exact
+    # frame divisor, rounding the stored limit down can add an extra call.
+    if updates > 1 and np.float32(frame_dt / (updates - 1)) <= np.float32(limit):
+        updates -= 1
+    return updates, frame_dt / updates
+
+
 def _read_shape_key_points(shape_key, num_vertices):
     points = np.empty(num_vertices * 3, dtype=np.float32)
     shape_key.data.foreach_get("co", points)
@@ -104,6 +117,11 @@ def build_object_payload(obj, depsgraph, ensure_shape_keys=True):
         fabric = pattern.fabric
         result['collision_layer'] = pattern.collision_layer
         result['grain_dir'] = pattern.grain_dir
+        if pattern.pressure:
+            # The solver takes a world-space cross product. A reflection
+            # reverses its sign while the panel's material front is unchanged.
+            reflected = np.linalg.det(world_matrix[:3, :3]) < 0.0
+            result['pressure'] = -pattern.pressure if reflected else pattern.pressure
         result['vertices_sim'] = vertices_sim
         result['mass'] = fabric.weight
         result['granularity'] = pattern.granularity
@@ -142,6 +160,8 @@ class SimulationManager:
         self.sewings = []
         self.world_matrixs = []
         self.animation_cache = {}
+        self._cache_meshes = {}
+        self._new_recording = True
         self._initialized = True
         self.need_clear_velocity = False
         self.simulator = None
@@ -171,7 +191,7 @@ class SimulationManager:
                 self.simulator.update_world_matrix(i, self.world_matrixs[i])
 
         with self.data_lock:
-            if self.new_frame_data_available and self.pending_cloth_vertices is not None:
+            if self.new_frame_data_available and self.pending_frame_vertices is not None:
                 for i, vertices in self.pending_frame_vertices.items():
                     self.simulator.update_local_vertices(i, vertices)
             self.new_frame_data_available = False
@@ -349,10 +369,8 @@ class SimulationManager:
         return vertices_data
 
     def _frame_changed_post_free_simulation(self, scene, depsgraph):
-        # console.info(scene.frame_current, depsgraph)
-        if scene.qmyi.simulation.enable_free_simulation:
-            self.stop_simulation()
-            return
+        # The toggle and the script API both install this handler. A frame
+        # change supplies new collider poses while the free run stays active.
         if not self.running:
             return
         vertices_data = self.recode_collision_vertices(depsgraph)
@@ -419,6 +437,7 @@ class SimulationManager:
         with self.data_lock:
             self.pending_cloth_vertices = None
             self.pending_frame_vertices = None
+            self.new_frame_data_available = False
             self.pending_colors = None
             self.new_cloth_data_available = False
 
@@ -505,18 +524,13 @@ class SimulationManager:
             return
         if not self.running:
             return
-        fps = scene.render.fps
-        frame_time_step = 1.0 / fps
-        console.info("frame_time_step", frame_time_step)
+        update_times, update_time_step = animation_frame_timing(scene)
         vertices_data = self.recode_collision_vertices(depsgraph)
         start_time = time.time()
         for i, data in enumerate(self.simulated_objects):
             if data['obj'].matrix_world != self.world_matrixs[i]:
                 self.world_matrixs[i] = data['obj'].matrix_world.copy()
                 self.simulator.update_world_matrix(i, self.world_matrixs[i])  # TODO lerp
-        max_update_time_step = 0.001
-        update_times = max(1, math.ceil(frame_time_step / max_update_time_step))
-        update_time_step = frame_time_step / update_times
         for t in range(update_times):
             if len(vertices_data) > 0:
                 for i, vertices in vertices_data.items():
@@ -531,18 +545,7 @@ class SimulationManager:
         sim_data_flat = self.simulator.get_simulation_data().reshape(-1)
         self.apply_simulation_data(sim_data_flat)
         if scene.qmyi.simulation.record_frame_cache:
-            current_frame = scene.frame_current
-            self.animation_cache[current_frame] = {}
-            nb_all_v = 0
-            for i, data in enumerate(self.simulated_objects):
-                if data['object_type'] > 0:
-                    break
-                obj = data['obj']
-                num_vertices = len(obj.data.vertices)
-                vertices_local = sim_data_flat[nb_all_v * 3: (nb_all_v + num_vertices) * 3].copy()
-                nb_all_v += num_vertices
-
-                self.animation_cache[current_frame][obj.name] = vertices_local
+            self._record_animation_frame(scene.frame_current, sim_data_flat)
 
         console.info("frame:", scene.frame_current, "simulation: ", (time.time() - start_time) * 1000)
 
@@ -556,14 +559,21 @@ class SimulationManager:
         self.pending_frame_vertices = self.recode_collision_vertices(bpy.context.evaluated_depsgraph_get())
         if self.running:
             return True
-        self.running = True
-        self.run_count = 0
         import Qianyi_DP as qydp
         self.simulator = qydp.simulator
         self.simulator.input_data({'mesh_list': self.simulated_objects, 'sewings': self.sewings})
 
+        # A run without recording leaves the previous take available. The
+        # first recorded sample replaces it, including any stale tail frames.
+        self._new_recording = True
+        scene = bpy.context.scene
+        if scene.qmyi.simulation.record_frame_cache:
+            self._record_animation_frame(scene.frame_current)
+        self.running = True
+        self.run_count = 0
         if self._frame_changed_post_animation not in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.append(self._frame_changed_post_animation)
+        return True
 
     def _apply_panel_parameters(self):
         """Hand the Solver panel to the engine when the scene asks for it.
@@ -588,15 +598,65 @@ class SimulationManager:
         if self._frame_changed_post_animation in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.remove(self._frame_changed_post_animation)
 
+    def clear_animation_cache(self):
+        self.animation_cache.clear()
+        self._cache_meshes.clear()
+        self._new_recording = True
+
+    @staticmethod
+    def _mesh_key(obj):
+        props = obj.qmyi_simulation_props
+        return (obj.data.session_uid, props.pattern_uuid, props.pattern.mesh_signature,
+                len(obj.data.vertices))
+
+    def _record_animation_frame(self, frame, vertices=None):
+        """Cache local QYSim positions, including the pose before any update."""
+        if self._new_recording:
+            self.clear_animation_cache()
+            self._new_recording = False
+        sample = {}
+        for item in self.simulated_objects:
+            if item['object_type'] > 0:
+                break
+            obj = item['obj']
+            uid = obj.session_uid
+            if uid not in self._cache_meshes:
+                self._cache_meshes[uid] = (obj.name, self._mesh_key(obj))
+            name, _ = self._cache_meshes[uid]
+            start = item['vertices_offset'] * 3
+            size = len(item['vertices'])
+            sample[name] = (item['vertices_sim'] if vertices is None
+                            else vertices[start:start + size]).copy()
+        self.animation_cache[frame] = sample
+
+    def _cache_targets(self):
+        """Validate the whole take before writing to any member of a seam."""
+        objects = {o.session_uid: o for o in bpy.data.objects if o.type == 'MESH'}
+        targets = {}
+        for uid, (name, key) in self._cache_meshes.items():
+            obj = objects.get(uid)
+            if obj is None or not obj.qmyi_simulation_props.is_pattern_mesh:
+                return None
+            try:
+                if self._mesh_key(obj) != key:
+                    return None
+            except ValueError:
+                return None
+            targets[name] = obj
+        return targets
+
     def _frame_changed_pre_play_cache(self, scene, depsgraph):
-        current_frame = scene.frame_current
-        if current_frame in self.animation_cache:
-            frame_cache = self.animation_cache[current_frame]
-            for obj_name, vertices_local in frame_cache.items():
-                obj = bpy.data.objects.get(obj_name)
-                if obj and obj.qmyi_simulation_props.is_pattern_mesh:
-                    obj.qmyi_simulation_props.set_simulation_vertices(vertices_local.reshape(-1, 3))
-                    obj.data.update()
+        sample = self.animation_cache.get(scene.frame_current)
+        if sample is None:
+            return
+        targets = self._cache_targets()
+        if targets is None or targets.keys() != sample.keys():
+            scene.qmyi.simulation.play_frame_cache = False
+            console.warning("Cached cloth meshes have changed. Record the animation again.")
+            return
+        for name, obj in targets.items():
+            obj.qmyi_simulation_props.set_simulation_vertices(sample[name].reshape(-1, 3))
+            obj.data.update()
 
     def start_play_cache(self):
         if self._frame_changed_pre_play_cache not in bpy.app.handlers.frame_change_pre:

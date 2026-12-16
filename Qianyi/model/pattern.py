@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 import bpy
 import numpy as np
 from bpy.props import FloatVectorProperty, CollectionProperty, EnumProperty, IntVectorProperty, \
-    FloatProperty, PointerProperty, BoolProperty, IntProperty
+    FloatProperty, PointerProperty, BoolProperty, IntProperty, StringProperty
 from bpy.types import PropertyGroup
 from bpy.utils import register_classes_factory
 from mathutils import Vector
@@ -20,7 +20,7 @@ from .. import global_data
 from ..utilities.cubic_spline import cubic_spline_2d_numpy
 from ..utilities.geometric_operation import resample_polyline
 from .model_data import ModelData, define_temp_prop, Selectable
-from .pattern_mesh import generate_pattern_mesh
+from .pattern_mesh import generate_pattern_mesh, restore_saved_mesh
 
 
 # Cached self-intersection state of a pattern outline. The answer comes from an
@@ -158,6 +158,11 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         name="CollisionLayer",
         description="When in contact, the higher level is above the lower level, along the normal direction of the lower level.",
         default=0)
+    pressure: FloatProperty(
+        name="Pressure (Pa)",
+        description="Normal load on this panel in pascals. Positive pushes out of the pattern front. "
+                    "Applied at the next PDNewton simulation start",
+        default=0.0, soft_min=-100.0, soft_max=100.0, precision=3, options=set())
     generator_uuid: IntProperty(
         name="Generator",
         description="Generator that produced this pattern; -1 for a hand-drawn pattern.",
@@ -223,6 +228,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
 
     # Persist pending work across saves and native undo, independently of sample caches.
     mesh_pending: BoolProperty(name="Mesh Pending", default=False, options={'HIDDEN'})
+    mesh_signature: StringProperty(default="", options={'HIDDEN'})
     # A deferred scale still has to carry the old simulated shape through the same transform.
     pending_scale: FloatProperty(default=1.0, options={'HIDDEN'})
     pending_offset: FloatVectorProperty(size=3, options={'HIDDEN'})
@@ -1146,7 +1152,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         bbox = self.get_bbox()
         return (bbox[0] + bbox[1]) * 0.5
 
-    def generate_mesh(self, scale_data=None, force=False):
+    def generate_mesh(self, scale_data=None, force=False, *, restore_saved=False):
         """Build this pattern's mesh from the samples it has.
 
         Only explicit rebuild and simulation preparation bypass the scene switch
@@ -1181,15 +1187,18 @@ class Pattern(PropertyGroup, ModelData, Selectable):
             return
         start = time.time()
         try:
-            if self.need_geo_update:
+            if self.need_geo_update or restore_saved:
                 self.calc_mesh_edge_points()
             if len(self.mesh_edge_points) < 3:
                 raise ValueError("fewer than three distinct mesh points")
             carry = None
             if self.pending_scale != 1.0 or any(self.pending_offset):
                 carry = (self.pending_scale, self.pending_offset[:])
-            self.mesh_object = generate_pattern_mesh(self, granularity, self.mesh_object, carry)
-            self.write_geo_points()
+            reused = (restore_saved and carry is None and not self.pending_basis_angle
+                      and restore_saved_mesh(self))
+            if not reused:
+                self.mesh_object = generate_pattern_mesh(self, granularity, self.mesh_object, carry)
+                self.write_geo_points()
         except Exception as error:
             # The sampler refuses geometry it cannot triangulate - a pattern thinner
             # than one sampling cell, samples that merged onto each other, a
@@ -1205,6 +1214,10 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         from .qianyi_project import section_grid
         self.meshed_grid = section_grid(self)
         self.mesh_pending = False
+        if reused:
+            # No Blender data was replaced. Keep user-visible state such as
+            # the active shape key, object name and vertex groups untouched.
+            return
         self.pending_scale = 1.0
         self.pending_offset = (0.0, 0.0, 0.0)
         self.pending_basis_angle = 0.0
@@ -1292,6 +1305,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         new_pattern.rotation = self.rotation
         new_pattern.grain_dir = self.grain_dir
         new_pattern.collision_layer = self.collision_layer
+        new_pattern.pressure = self.pressure
         new_pattern.fabric_uuid = self.fabric_uuid
         new_pattern.granularity = self.granularity
         new_pattern.is_mirror = bool(self.is_mirror) ^ bool(mirror)

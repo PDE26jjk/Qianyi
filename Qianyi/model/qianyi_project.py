@@ -27,6 +27,10 @@ def _span_error(pattern, line1, line2):
     return None
 
 
+def _whole_edge(edge, reverse=False):
+    return [(edge, float(bool(reverse)), edge, float(not reverse), bool(reverse))]
+
+
 def chain_sample_counts(pattern, key) -> tuple:
     """How many points the edge finder takes from each edge of one chain.
 
@@ -104,6 +108,20 @@ def get_unique_name(collection, base_name):
     while f"{base_name}.{i:03d}" in collection:
         i += 1
     return f"{base_name}.{i:03d}"
+
+
+def create_project_tree(name):
+    """Create a project that survives saving without an editor pointing at it."""
+    # A renamed project's display name can differ from its native ID. Reserve
+    # that name before Blender chooses a suffix for the new data block.
+    label = get_unique_name(bpy.data.node_groups.keys(), name)
+    project = bpy.data.node_groups.new(label, Panels.QianyiNodeTree)
+    # The mesh stores a pattern UUID, not a Blender ID reference to its tree.
+    # Without a user, saving drops the entire draft but leaves the 3D meshes.
+    project.use_fake_user = True
+    project.get_temp_data()
+    project.get_default_fabric()
+    return project
 
 
 def normalize_sewing_color(color):
@@ -384,6 +402,10 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
 
     def get_default_fabric(self):
         if len(self.fabrics) < 1:
+            # ModelData.name shadows the native ID name. Directly created
+            # trees also need a key for lookup after saving and reopening.
+            if not self.name:
+                self.name = get_unique_name(bpy.data.node_groups.keys(), self.name_full)
             fabric = self.fabrics.add()
             # The fabric is named by uuid wherever a pattern refers to it, so it
             # gets its identity as soon as it exists.
@@ -493,6 +515,13 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         several short ones - and the runs of one side all lie on one pattern, so
         the seam still joins exactly two patterns.
         """
+        sw = self._append_sewing(side1, side2, color, pattern1, pattern2)
+        if sw is None:
+            return None
+        return self._finish_sewing(sw, update)
+
+    def _append_sewing(self, side1, side2, color, pattern1, pattern2):
+        """Validate both runs and append a seam without linking the graph yet."""
         if not side1 or not side2:
             self.last_sewing_error = "a seam needs at least one drawn run on each side"
             return None
@@ -529,6 +558,9 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         sw.side1.pattern_uuid = pattern1.global_uuid
         sw.side2.pattern_uuid = pattern2.global_uuid
         sw.color = normalize_sewing_color(color)
+        return sw
+
+    def _finish_sewing(self, sw, update):
         if update:
             try:
                 # Every pattern a sewing touches has its copy built here, before
@@ -540,12 +572,13 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                 sw.update()
             except Exception as e:
                 console.warning("Failed to add sewing: ", e)
+                patterns = self.sewing_patterns_of(sw)
                 sw.forget_identity()
                 self.sewings.remove(len(self.sewings) - 1)
                 self.refresh_collection_uuid(self.sewings)
                 # The linker may have cut existing partners before finding
                 # an overlap. Removing the RNA entry alone leaves those cuts.
-                self.sewings_changed([pattern1, pattern2], mark_pending=False)
+                self.sewings_changed(patterns, mark_pending=False)
                 # Keep the reason: the add-sewing operator used to show
                 # "sewing overlap!" for every failure, which hid a missing
                 # section, a missing edge length and a real overlap behind the
@@ -570,11 +603,41 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
 
     def add_sewing1to1(self, edge1, edge2, reverse=False, color=None,
                        pattern1=None, pattern2=None):
-        first_half = (0.0, 1.0, False)
-        second_half = (0.0, 1.0, False) if not reverse else (1.0, 0.0, True)
-        return self.add_sewing(edge1, first_half[0], edge1, first_half[1], first_half[2],
-                               edge2, second_half[0], edge2, second_half[1], second_half[2],
-                               color=color, pattern1=pattern1, pattern2=pattern2)
+        return self.add_sewing_spans(_whole_edge(edge1), _whole_edge(edge2, reverse),
+                                     color=color, pattern1=pattern1, pattern2=pattern2)
+
+    def add_component_seams(self, pairs):
+        """Link a generator's new seam set once, in declaration order."""
+        if not pairs:
+            return 0
+        start = len(self.sewings)
+        touched = set()
+        try:
+            for first, a, second, b, reverse in pairs:
+                sw = self._append_sewing(_whole_edge(a), _whole_edge(b, reverse),
+                                         None, first, second)
+                if sw is not None:
+                    touched.update((first, second))
+            if touched:
+                self.refresh_collection_uuid(self.sewings)
+                self.sewings_changed(touched)
+                # Fetch fresh RNA wrappers after all collection appends.
+                for i in range(start, len(self.sewings)):
+                    self.sewings[i].update()
+            return len(self.sewings) - start
+        except Exception as error:
+            # An overlapping run may already have split sections. Restore the
+            # graph before retrying one at a time, so valid siblings survive.
+            console.warning("Retrying component seams individually: ", error)
+            for i in range(len(self.sewings) - 1, start - 1, -1):
+                self.sewings[i].forget_identity()
+                self.sewings.remove(i)
+            self.refresh_collection_uuid(self.sewings)
+            if touched:
+                self.sewings_changed(touched, mark_pending=False)
+        return sum(self.add_sewing1to1(a, b, reverse=reverse,
+                                      pattern1=first, pattern2=second) is not None
+                   for first, a, second, b, reverse in pairs)
 
     def add_sewing1to1_from_points(self, edge1, point1, edge2, point2, color=None,
                                    pattern1=None, pattern2=None):
@@ -687,7 +750,7 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                 "changed": None if before is None or after is None else after - before,
                 "error": sewing.stitch_error}
 
-    def rebuild_pending_meshes(self, force_all=False):
+    def rebuild_pending_meshes(self, force_all=False, *, restore_saved=()):
         """Synchronize connected sampling grids before any consumer reads mesh indices."""
         if force_all:
             for pattern in self.patterns:  # Explicit refresh also retries refused meshes.
@@ -717,7 +780,7 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                     member.calc_mesh_edge_points()
                     member.mesh_pending = False
                 else:
-                    member.generate_mesh(force=True)
+                    member.generate_mesh(force=True, restore_saved=member in restore_saved)
                 member.need_sewing_update = member.is_invalid
         if visited and global_data.renderers_enabled:
             # A new pairing can use the old triangles but still needs new connectors.
@@ -726,10 +789,15 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
 
     def prepare_pattern_meshes(self):
         # Session-only stitch walks are absent after loading a file or undo.
+        restore_saved = set()
         for pattern in self.sewing_patterns():  # Recreate linked samples before consuming indices.
             if pattern.need_sewing_update:
+                # A missing walk alone does not invalidate the stored triangulation.
+                # Pending edits and manual rebuilds still take the normal path.
+                if not pattern.mesh_pending and pattern.meshed_grid is None:
+                    restore_saved.add(pattern)
                 pattern.mesh_pending = True
-        self.rebuild_pending_meshes()
+        self.rebuild_pending_meshes(restore_saved=restore_saved)
         for pattern in self.patterns:  # Never send stale mesh indices to the solver.
             if pattern.mesh_pending or pattern.is_invalid or pattern.mesh_object is None:
                 raise ValueError(f"{pattern.name}: {pattern.mesh_error or 'mesh is not ready'}")

@@ -243,6 +243,14 @@ class SolverParams(PropertyGroup):
             elif spec.kind == ENUM:
                 setattr(self, name, str(int(value)))
                 known_count += 1
+            elif spec.kind == INT:
+                # as_dict() exports every field as a float, but Blender
+                # rejects floats even for whole-number iteration counts.
+                number = float(value)
+                if not number.is_integer():
+                    raise ValueError(f"{name} requires a whole number")
+                setattr(self, name, int(number))
+                known_count += 1
             else:
                 setattr(self, name, value)
                 known_count += 1

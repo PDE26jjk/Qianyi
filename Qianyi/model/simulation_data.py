@@ -94,6 +94,13 @@ class SimulationProps(PropertyGroup):
         else:
             simulation_manager.stop_simulation_with_animation()
 
+    animation_use_solver_step: BoolProperty(
+        name="Use Solver Step",
+        description="Sample moving colliders and update contacts at the Solver substep "
+                    "instead of the original 1 ms interval. Larger intervals can miss fast contacts",
+        default=False,
+    )
+
     record_frame_cache: BoolProperty(
         name="record frame cache",
         description="record frame cache",

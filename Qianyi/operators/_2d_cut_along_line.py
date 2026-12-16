@@ -726,6 +726,7 @@ def _inherit(new_pattern, source, suffix) -> None:
     new_pattern.rotation = source.rotation
     new_pattern.grain_dir = source.grain_dir
     new_pattern.collision_layer = source.collision_layer
+    new_pattern.pressure = source.pressure
     new_pattern.fabric_uuid = source.fabric_uuid
     new_pattern.granularity = source.granularity
     new_pattern.is_mirror = bool(source.is_mirror)

@@ -106,6 +106,7 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
         col = layout.column(align=False)
         col.prop(pattern, "rotation")
         col.prop(pattern, "grain_dir")
+        col.prop(pattern, "pressure")
         col.prop(context.scene.qmyi, "show_grain_dir")
         row = layout.row(align=True)
         row.operator_context = 'INVOKE_REGION_WIN'

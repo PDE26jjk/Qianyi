@@ -32,7 +32,12 @@ class QY_PT_simulation(VIEW_3D_PT_qmyi_base):
         row = layout.row()
         row.prop(scene_props, "to_n_frames")
         row.operator("qmyi.simulation_debug_to_n_frames")
-        layout.label(text="frame cache: ")
+        from ...simulation.simulation_manager import animation_frame_timing
+        updates, dt = animation_frame_timing(context.scene)
+        row = layout.row()
+        row.enabled = not scene_props.simulation_with_animation
+        row.prop(scene_props, "animation_use_solver_step")
+        layout.label(text=f"{updates} updates/frame at {dt * 1000:.3f} ms")
         layout.prop(scene_props, "simulation_with_animation", toggle=True)
         layout.prop(scene_props, "record_frame_cache")
         layout.prop(scene_props, "play_frame_cache", toggle=True)

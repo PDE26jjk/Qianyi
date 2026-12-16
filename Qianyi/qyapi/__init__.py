@@ -167,6 +167,9 @@ _ENTRY_POINTS = (
      "points: [[x, y], ...] (mm), is_hole: bool, closed: bool"),
     ("patterns.remove_internal_line(name, index)", "remove a cut and its control points",
      "index: internal line index (int)"),
+    ("patterns.set_pressure(name, pressure_pa)",
+     "set a pattern's normal pressure for the next PDNewton simulation",
+     "pressure_pa: signed pascals, positive toward the material front, zero disables"),
     ("patterns.transform(name, anchor=None, rotation=None, grain_dir=None, collision_layer=None, mirror=None)",
      "place the pattern *in the pattern window*; the mesh does not follow",
      "anchor: [x, y] (mm), rotation/grain_dir: radians, mirror: bool "
@@ -289,7 +292,7 @@ SKETCH    the drawn geometry of one instance chain, in the pattern's own space
 PATTERN   one pattern: its own identity and settings, and the derived data taken
           from the Sketch it reads
           .name, .sketch, .fabric, .granularity (mm), .collision_layer,
-          .mesh_object, .anchor, .rotation, .grain_dir,
+          .mesh_object, .anchor, .rotation, .grain_dir, .pressure (Pa),
           .validity_state (unknown | valid | invalid)
           .anchor and .rotation place the pattern *in the pattern window*; the
           mesh does not follow them (help("placement"))
@@ -523,6 +526,7 @@ def _pattern_state(pattern, position):
         "internal_lines": len(pattern.internal_lines),
         "granularity_mm": float(pattern.granularity),
         "collision_layer": int(pattern.collision_layer),
+        "pressure_pa": float(pattern.pressure),
         "fabric": _fabric_name(pattern),
         "mesh_object": mesh.name if mesh is not None else None,
         # The cached answer only: a snapshot never runs the outline test.

@@ -24,6 +24,19 @@ _register_modules, _unregister_modules = module_register_factory(__package__, co
 
 
 @persistent
+def release_simulation_before_load(_filepath):
+    """Detach old RNA references and stop callbacks before replacing a file."""
+    from .qyapi.sim import invalidate_after_undo
+    from .simulation.simulation_manager import simulation_manager
+
+    invalidate_after_undo()
+    # Unlike an undo in the same document, a file change can give the
+    # same object names to entirely different garments.
+    simulation_manager.clear_animation_cache()
+    simulation_manager.frame_times.clear()
+
+
+@persistent
 def refresh_identities_on_load(_dummy=None):
     """Commit the session identities right after a file is loaded.
 
@@ -48,6 +61,20 @@ def refresh_identities_on_load(_dummy=None):
         if tree.bl_idname != "QianyiNodeTree":
             continue
         tree.get_temp_data()
+        # The owner is already known while walking a restored document. Let
+        # the first draw and stitch walk use the same cache as newly drawn
+        # elements instead of resolving an RNA path for every edge.
+        for sketch in tree.sketches:
+            sketch.get_temp_data()
+            for vertex in sketch.vertices:
+                sketch.own(vertex)
+            for chain in (sketch, *sketch.internal_lines):
+                if chain != sketch:
+                    sketch.own(chain)
+                for edge in chain.edges:
+                    sketch.own(edge)
+                    for point in (*edge.handles, *edge.spline_points):
+                        sketch.own(point)
         for pattern in tree.patterns:  # Restore owners before a draw needs them.
             if pattern.sketch is not None and pattern.sketch.owner is None:
                 pattern.sketch.owner = pattern
@@ -72,11 +99,15 @@ def register_full():
         # so a script can load a scene and capture it headless.
         global_data.renderers_enabled = False
     _register_modules()
+    if release_simulation_before_load not in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.append(release_simulation_before_load)
     if refresh_identities_on_load not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(refresh_identities_on_load)
 
 
 def unregister_full():
+    if release_simulation_before_load in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(release_simulation_before_load)
     if refresh_identities_on_load in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(refresh_identities_on_load)
     _unregister_modules()

@@ -375,6 +375,20 @@ def remove_internal_line(name, index, project=None):
     return address.jsonify(entry)
 
 
+def set_pressure(name, pressure_pa, project=None):
+    """Set one panel's signed normal pressure for the next PDNewton run."""
+    pattern = address.pattern_or_refuse(address.project_or_refuse(project), name)
+    try:
+        value = float(pressure_pa)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise QyapiError("pressure must be a finite number in pascals") from exc
+    if not np.isfinite(value) or abs(value) > float(np.finfo(np.float32).max):
+        raise QyapiError("pressure must be a finite number in pascals")
+    pattern.pressure = value
+    address.write_done(f"set pressure on {pattern.name}")
+    return address.jsonify(_edit_result(pattern, "set_pressure"))
+
+
 def transform(name, anchor=None, rotation=None, grain_dir=None, collision_layer=None,
               mirror=None, project=None):
     """Place the pattern: anchor (millimetres), angles (radians), layer and mirror."""
@@ -520,6 +534,7 @@ def _summary(pattern, position):
         "internal_lines": len(pattern.internal_lines),
         "granularity_mm": float(pattern.granularity),
         "collision_layer": int(pattern.collision_layer),
+        "pressure_pa": float(pattern.pressure),
         "fabric": address.fabric_name(pattern),
         "mesh_object": mesh.name if mesh is not None else None,
         "mesh_vertices": len(mesh.data.vertices) if mesh is not None else 0,

@@ -119,6 +119,8 @@ def _object_json(entry, index, arrays):
             "fixed_vertex_count": int(np.count_nonzero(entry['fixed_vertices'])),
             "attached_vertex_count": int(np.count_nonzero(entry['attached_vertices'])),
         })
+        if 'pressure' in entry:
+            data["pressure"] = float(entry["pressure"])
     return data
 
 

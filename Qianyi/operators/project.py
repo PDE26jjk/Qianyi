@@ -4,6 +4,7 @@ from bpy.utils import register_classes_factory
 
 from ..utilities.node_tree import change_node_editors_zoom_limit_unsafe
 from ..declarations import Operators, Panels
+from ..model.qianyi_project import create_project_tree
 
 
 def reassign_tree_indices():
@@ -35,7 +36,7 @@ class QY_OT_AddProject(Operator):
             for i in range(curr_index + 1, len(trees)):
                 trees[i].index += 1
 
-        graph = bpy.data.node_groups.new("NodeTree", Panels.QianyiNodeTree)
+        graph = create_project_tree("NodeTree")
         graph.index = curr_index - 1
         for i, group in enumerate(bpy.data.node_groups):
             if group == graph:

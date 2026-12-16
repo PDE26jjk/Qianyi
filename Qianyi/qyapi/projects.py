@@ -12,7 +12,7 @@ import bpy
 
 from . import _address as address
 from .errors import QyapiError
-from ..declarations import Panels
+from ..model.qianyi_project import create_project_tree
 
 
 def list():  # noqa: A001 - the surface's name for this call
@@ -42,16 +42,8 @@ def create(name=None, activate=True):
     """Make a project that every other call can use straight away."""
     address.refresh()
     requested = str(name) if name else "Project"
-    project = bpy.data.node_groups.new(requested, Panels.QianyiNodeTree)
-    datablock = _datablock_key(project)
-    # The identity of the project and of its default fabric: without both, the
-    # first pattern call raises an assertion inside the fabric link.
-    project.get_temp_data()
-    project.get_default_fabric().get_temp_data()
+    project = create_project_tree(requested)
     address.refresh()
-    # The name the surface addresses and the project panel draws is the add-on's
-    # own property; it starts empty on a tree a script made.
-    project.name = datablock or requested
     if activate:
         _set_active(project)
     address.write_done(f"create project {project.name}")

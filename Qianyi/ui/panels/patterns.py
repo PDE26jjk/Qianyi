@@ -51,7 +51,19 @@ class QY_UL_PatternList(bpy.types.UIList):
 
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
         row = layout.row()
-        row.label(text="", icon="FILE_REFRESH" if item.mesh_pending else "SCRIPT")
+        state_icons = {
+            "SIMULATE": "PHYSICS",
+            "EXCLUDED": "HIDE_ON",
+            "FROZEN": "LOCKED",
+            "STIFFENED": "MODIFIER",
+        }
+        if item.mesh_pending:
+            row_icon = "FILE_REFRESH"
+        elif item.is_invalid:
+            row_icon = "ERROR"
+        else:
+            row_icon = state_icons.get(str(item.simulation_state), "MESH_GRID")
+        row.label(text="", icon=row_icon)
         row.prop(item, "name", emboss=False, text="")
 
     def filter_items(self, context, data, propname):

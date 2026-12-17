@@ -11,14 +11,16 @@ from ..operators._2d_add_sewing_free import place_under, set_preview, snapped_pl
 from ..operators._2d_add_sewing_m2n import SUBMODE, held_sets
 from ..utilities.console import console
 from ..utilities.node_tree import get_active_node_tree
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_add_sewing_m2n(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.AddSewingMtoN.value
-    bl_label = "draw a many-to-many sewing"
-    bl_icon = "ops.gpencil.draw.line"
+    bl_label = "Multi-Segment Sewing"
+    bl_description = "Drag the runs on one side, press Enter, then draw the other side"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

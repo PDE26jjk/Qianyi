@@ -8,15 +8,16 @@ from ..utilities.node_tree import get_active_node_tree
 from ..keymaps import tool_generic
 from ..declarations import GizmoGroups, Operators, WorkSpaceTools
 from ..model.qianyi_data import ensure_edit_mode
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_add_vertex(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.AddVertex.value
-    bl_label = "add_vertex"
-    # bl_operator = Operators.AddVertex2D
-    bl_icon = "ops.mesh.polybuild_hover"
+    bl_label = "Add Vertex"
+    bl_description = "Split an edge at the selected point"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

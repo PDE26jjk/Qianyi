@@ -11,14 +11,16 @@ from ..operators._2d_add_sewing_free import place_under
 from ..operators._2d_sewing_edit import SUBMODE, picked_target
 from ..utilities.console import console
 from ..utilities.node_tree import get_active_node_tree
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_sewing_edit(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.SewingEdit.value
-    bl_label = "edit a sewing"
-    bl_icon = "ops.transform.translate"
+    bl_label = "Edit Sewing"
+    bl_description = "Drag an endpoint to resize a seam or drag between the ends to slide it"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

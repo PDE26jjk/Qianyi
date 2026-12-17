@@ -4,15 +4,16 @@ from bpy.types import WorkSpaceTool
 from ..utilities.console import console
 from ..keymaps import tool_select
 from ..declarations import GizmoGroups, Operators, WorkSpaceTools
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_select(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.Select.value
-    bl_label = ""
-    bl_description = "Select Entities"
-    bl_icon = "ops.generic.select"
+    bl_label = "Select"
+    bl_description = "Click to select or drag a box around pattern pieces, points, edges or seams"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_select,)
 

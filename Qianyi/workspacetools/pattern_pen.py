@@ -4,14 +4,16 @@ from bpy.types import WorkSpaceTool
 from ..keymaps import tool_generic
 from ..declarations import GizmoGroups, Operators, WorkSpaceTools
 from ..model.qianyi_data import ensure_edit_mode
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_pattern_pen(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.PatternPen.value
-    bl_label = "pattern pen"
-    bl_icon = "ops.curve.pen"
+    bl_label = "Pattern Pen"
+    bl_description = "Click for corners, drag for curves and close the outline to create a pattern"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

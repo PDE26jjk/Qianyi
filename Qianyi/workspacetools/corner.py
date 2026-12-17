@@ -9,14 +9,16 @@ from ..model.qianyi_data import ensure_edit_mode
 from ..utilities.console import console
 from ..utilities.node_tree import get_active_node_tree
 from ..utilities.snap import hover_vertex
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_corner(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.Corner.value
-    bl_label = "corner"
-    bl_icon = "ops.mesh.bevel"
+    bl_label = "Shape Corner"
+    bl_description = "Drag to round, chamfer or hollow a corner"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

@@ -7,14 +7,16 @@ from ..keymaps import tool_generic
 from ..model.qianyi_data import ensure_edit_mode
 from ..utilities.console import console
 from ..utilities.node_tree import get_active_node_tree
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_curve_fit(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.CurveFit.value
-    bl_label = "drag a curve"
-    bl_icon = "ops.curve.radius"
+    bl_label = "Reshape Curve"
+    bl_description = "Drag an edge to change its curvature while keeping its endpoints fixed"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

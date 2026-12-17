@@ -3,15 +3,17 @@ from bpy.types import WorkSpaceTool
 
 from ..keymaps import tool_generic
 from ..declarations import GizmoGroups, Operators, WorkSpaceTools
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_add_poly(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.AddPoly.value
-    bl_label = "Offset Entities"
+    bl_label = "Rectangle Pattern"
+    bl_description = "Click two opposite corners to draw a rectangular pattern"
     bl_operator = Operators.AddPoly
-    bl_icon = "ops.mesh.extrude_region_move"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (
@@ -20,8 +22,3 @@ class NODE_T_qmyi_add_poly(WorkSpaceTool):
                      {"properties": None},
                  ),
                  )
-
-    def draw_settings(context, layout, tool):
-        # 工具设置
-        layout.label(text="连接设置:")
-        layout.label(text="?????")

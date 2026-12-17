@@ -12,14 +12,16 @@ from ..utilities.console import console
 from ..utilities.coords_transform import region2view_coord
 from ..utilities.node_tree import get_active_node_tree
 from ..utilities.snap import snapped_point, vertex_near_cursor
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_fan(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.Fan.value
-    bl_label = "pivot fan"
-    bl_icon = "ops.transform.rotate"
+    bl_label = "Slash and Spread"
+    bl_description = "Choose a pivot, then drag from a second point to open a wedge"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

@@ -8,14 +8,16 @@ from ..utilities.node_tree import get_active_node_tree
 from ..keymaps import tool_generic
 from ..declarations import GizmoGroups, Operators, WorkSpaceTools
 from ..model.qianyi_data import ensure_edit_mode
+from .icons import tool_icon
 
 
 class NODE_T_qmyi_add_spline_point(WorkSpaceTool):
     bl_space_type = "NODE_EDITOR"
     bl_context_mode = None
     bl_idname = WorkSpaceTools.AddSplinePoint.value
-    bl_label = "add_spline_point"
-    bl_icon = "ops.curve.extrude_move"
+    bl_label = "Add Curve Point"
+    bl_description = "Insert a spline point without splitting the edge"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

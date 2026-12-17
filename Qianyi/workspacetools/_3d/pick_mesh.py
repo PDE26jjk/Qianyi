@@ -1,17 +1,17 @@
 from bpy.types import WorkSpaceTool
 
-# from ...keymaps import tool_select
 from ...declarations import GizmoGroups, Operators, WorkSpaceTools
+from ..icons import tool_icon
 
 
 class VIEW3D_T_qmyi_pick_mesh(WorkSpaceTool):
     bl_space_type = "VIEW_3D"
     bl_context_mode = 'OBJECT'
-    bl_idname = WorkSpaceTools.PickMesh
-    bl_label = ""
-    bl_description = "Select Entities"
+    bl_idname = WorkSpaceTools.PickMesh.value
+    bl_label = "Grab Cloth"
+    bl_description = "Drag the cloth in the 3D view during free simulation"
     bl_operator = Operators.Pick3D
-    bl_icon = "ops.generic.select_box"
+    bl_icon = tool_icon(bl_idname)
     bl_widget = GizmoGroups.Preselection
     bl_keymap = ((
         Operators.Pick3D,
@@ -19,9 +19,3 @@ class VIEW3D_T_qmyi_pick_mesh(WorkSpaceTool):
         None,
     ),
     )
-
-    @classmethod
-    def draw_settings(cls, context, layout, tool):
-        layout.label(text="Pick3D")
-        # props = tool.operator_properties(Operators.Select)
-        # layout.prop(props, "mode", text="", expand=True, icon_only=True)

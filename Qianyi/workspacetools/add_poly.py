@@ -11,7 +11,7 @@ class NODE_T_qmyi_add_poly(WorkSpaceTool):
     bl_idname = WorkSpaceTools.AddPoly.value
     bl_label = "Offset Entities"
     bl_operator = Operators.AddPoly
-    bl_icon = "ops.gpencil.primitive_arc"
+    bl_icon = "ops.mesh.extrude_region_move"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

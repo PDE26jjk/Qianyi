@@ -18,7 +18,7 @@ class NODE_T_qmyi_add_sewing_m2n(WorkSpaceTool):
     bl_context_mode = None
     bl_idname = WorkSpaceTools.AddSewingMtoN.value
     bl_label = "draw a many-to-many sewing"
-    bl_icon = "ops.curve.draw"
+    bl_icon = "ops.gpencil.draw.line"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

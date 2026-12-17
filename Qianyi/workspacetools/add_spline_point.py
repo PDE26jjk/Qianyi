@@ -15,7 +15,7 @@ class NODE_T_qmyi_add_spline_point(WorkSpaceTool):
     bl_context_mode = None
     bl_idname = WorkSpaceTools.AddSplinePoint.value
     bl_label = "add_spline_point"
-    bl_icon = "brush.particle.add"
+    bl_icon = "ops.curve.extrude_move"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

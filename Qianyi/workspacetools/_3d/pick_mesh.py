@@ -11,7 +11,7 @@ class VIEW3D_T_qmyi_pick_mesh(WorkSpaceTool):
     bl_label = ""
     bl_description = "Select Entities"
     bl_operator = Operators.Pick3D
-    bl_icon = "ops.gpencil.primitive_arc"
+    bl_icon = "ops.generic.select_box"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = ((
         Operators.Pick3D,

@@ -16,7 +16,7 @@ class NODE_T_qmyi_add_sewing1(WorkSpaceTool):
     bl_idname = WorkSpaceTools.AddSewing1.value
     bl_label = "add_sewing1"
     # bl_operator = Operators.AddVertex2D
-    bl_icon = "ops.mesh.primitive_grid_add_gizmo"
+    bl_icon = "ops.mesh.offset_edge_loops_slide"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (
                  (

@@ -16,7 +16,7 @@ class NODE_T_qmyi_add_vertex(WorkSpaceTool):
     bl_idname = WorkSpaceTools.AddVertex.value
     bl_label = "add_vertex"
     # bl_operator = Operators.AddVertex2D
-    bl_icon = "ops.paint.eyedropper_add"
+    bl_icon = "ops.mesh.polybuild_hover"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

@@ -14,7 +14,7 @@ class NODE_T_qmyi_curve_fit(WorkSpaceTool):
     bl_context_mode = None
     bl_idname = WorkSpaceTools.CurveFit.value
     bl_label = "drag a curve"
-    bl_icon = "ops.curve.draw"
+    bl_icon = "ops.curve.radius"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

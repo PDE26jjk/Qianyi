@@ -11,7 +11,7 @@ class NODE_T_qmyi_internal_line_pen(WorkSpaceTool):
     bl_context_mode = None
     bl_idname = WorkSpaceTools.InternalLinePen.value
     bl_label = "internal line pen"
-    bl_icon = "ops.gpencil.draw.poly"
+    bl_icon = "ops.curve.pen"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

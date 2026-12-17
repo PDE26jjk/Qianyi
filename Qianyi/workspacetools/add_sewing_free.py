@@ -19,7 +19,7 @@ class NODE_T_qmyi_add_sewing_free(WorkSpaceTool):
     bl_context_mode = None
     bl_idname = WorkSpaceTools.AddSewingFree.value
     bl_label = "draw a sewing"
-    bl_icon = "ops.curve.draw"
+    bl_icon = "ops.curve.pen"
     bl_widget = GizmoGroups.Preselection
     bl_keymap = (*tool_generic,
                  (

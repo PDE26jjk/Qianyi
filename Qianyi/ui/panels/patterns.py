@@ -44,6 +44,35 @@ class QY_PT_patterns(NODE_PT_qmyi_base):
         subrow.operator(Operators.ChangePatternOrder, text="", icon="TRIA_DOWN").move_up = False
 
 
+class QY_PT_patterns_default(NODE_PT_qmyi_base):
+    """Expose the essential pattern controls in Blender's default sidebar tab."""
+
+    bl_category = "Group"
+    bl_label = "Pattern"
+    bl_idname = "NODE_PT_QianyiPatternDefault"
+    bl_order = 0
+
+    def draw(self, context: Context):
+        layout = self.layout
+        project = get_active_node_tree(context)
+        if project is None:
+            layout.label(text="No project editing")
+            return
+        pattern = None
+        if project.active_pattern_index < len(project.patterns):
+            pattern = project.patterns[project.active_pattern_index]
+        row = layout.row()
+        row.template_list(QY_UL_PatternList.__name__, "PatternsDefault",
+                          project, "patterns", project, "active_pattern_index", rows=3)
+        if pattern is None:
+            return
+        box = layout.box()
+        box.label(text=pattern.name, icon="MESH_GRID")
+        box.prop(pattern, "simulation_state")
+        if pattern.simulation_state == "STIFFENED":
+            box.prop(pattern, "stiffness_scale")
+
+
 filter_name = {None:""}
 
 

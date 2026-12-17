@@ -5,7 +5,8 @@ from .menus import NODE_MT_CustomMenu, NODE_MT_qmyi_corner
 from .panels.entities import QY_PT_qmyi_entities
 from .panels.fabrics import QY_UL_FabricList, QY_PT_fabricProperty, QY_PT_fabrics
 from .panels.in_out import NODE_PT_qmyi_in_out
-from .panels.patterns import QY_PT_patterns, QY_UL_PatternList, QY_PT_patternProperty
+from .panels.patterns import (QY_PT_patterns, QY_PT_patterns_default,
+                               QY_UL_PatternList, QY_PT_patternProperty)
 from .panels.library import (QY_PT_gc_library, QY_PT_gc_generator_property,
                              QY_UL_GeneratorList)
 from .panels.uv import IMAGE_PT_qmyi_pattern_uv
@@ -22,6 +23,7 @@ classes = [
     QY_UL_ProjectList,
     QY_PT_qmyi_projects,
     QY_PT_patterns,
+    QY_PT_patterns_default,
     QY_UL_PatternList,
     QY_PT_patternProperty,
     IMAGE_PT_qmyi_pattern_uv,

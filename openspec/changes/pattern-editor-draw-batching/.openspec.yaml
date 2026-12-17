@@ -1,0 +1,5 @@
+schema: spec-driven
+created: 2026-12-18
+# A performance refactor: the pixels and the picks are the same before and after,
+# so no requirement changes and no spec delta is written.
+skip_specs: true

@@ -11,6 +11,9 @@ def on_undo_redo(_scene, _depsgraph=None):
     from ..qyapi.sim import invalidate_after_undo
     from ..gizmos import view3d_overlay
 
+    from .model_data import preserve_renderer_cache
+
+    preserve_renderer_cache()
     invalidate_after_undo()
     Section.link_sections.clear()
     Section.link_run += 1
@@ -28,7 +31,14 @@ def on_undo_redo(_scene, _depsgraph=None):
             manager.silhouette_guide.signature = None
     view3d_overlay.invalidate()
     global_data.uuid2obj.clear()
+    global_data.parent_uuid2obj.clear()
     global_data.temp_data.clear()
+    manager = global_data.temp_draw_manager
+    if manager is not None:
+        # The pass's table and the ids in it are session data: an undo replaces
+        # both, so the next pick must not read the buffer the old ones drew.
+        manager.id_pass_dirty = True
+        manager.last_id_state = None
 
 
 @persistent

@@ -129,6 +129,16 @@ class TempDrawManager:
         # the pair is what a pick reads back, and an element on its own never
         # says which member was under the pointer.
         self.pick_of_id = {}
+        # ID rendering is much more expensive than the visible curve pass, so a
+        # redraw that changes nothing it draws leaves it out. What it draws is
+        # described by `_id_state`; `id_pass_dirty` carries the changes no state
+        # can show - a geometry edit, a selection, an undo - and a caller that
+        # must read the final view forces a pass of its own.
+        self.id_pass_dirty = True
+        self.last_id_pass_time = 0.0
+        self.last_id_view_state = None
+        self.last_id_mode_state = None
+        self.last_id_state = None
         # (pattern, kind, element) under the pointer, as of the last id pass the
         # pointer read; "kind" is "edge", "vertex", "spline_point", "handle1",
         # "handle2", "sewing_side", "sewing_start" or "sewing_end". A tool that
@@ -174,6 +184,10 @@ class TempDrawManager:
         self.tool_points.clear()
         self.tool_lines.clear()
         self.tool_polyline = None
+        self.id_pass_dirty = True
+        self.last_id_view_state = None
+        self.last_id_mode_state = None
+        self.last_id_state = None
 
     @staticmethod
     def active_tool_id() -> str:
@@ -429,15 +443,134 @@ class TempDrawManager:
             return None
         return pattern, kind, element
 
+    def refresh_pick(self, context, location=None):
+        """Read what the last ID pass drew under the pointer, and hover it.
+
+        This never draws. The pass belongs to the window's own draw callback:
+        drawn anywhere else it is taken through whatever projection that context
+        happens to hold, and every id in the buffer then lands somewhere else on
+        screen - which is what a click that redrew the pass for itself picked up.
+        A pick therefore reads the buffer the last frame drew, which is also what
+        it did before the pass could be skipped.
+        """
+        previous_location = self.mouse_location
+        previous_pick = self.hover_pick
+        if location is not None:
+            self.mouse_location = location
+        qmyi = context.scene.qmyi
+        id_texture = self.id_texture
+        if id_texture is None or self.mouse_location is None:
+            return None
+        mouse_x = int(round(self.mouse_location[0]))
+        mouse_y = int(round(self.mouse_location[1]))
+        if not (0 <= mouse_x < id_texture.width and 0 <= mouse_y < id_texture.height):
+            qmyi.set_hover_object(None)
+            self.hover_pick = None
+            return None
+        with id_texture.bind():
+            framebuffer = gpu.state.active_framebuffer_get()
+            buffer = framebuffer.read_color(mouse_x, mouse_y, 1, 1, 4, 0, "FLOAT")
+        uuid = self.rgb_to_index(*buffer[0][0])
+        obj = None
+        if uuid not in (-1, 0, 255):
+            picked = self.resolve(uuid)
+            if picked is not None:
+                pattern, kind, obj = picked
+                self.hover_pick = (pattern, kind, obj)
+            else:
+                obj = global_data.get_obj_by_uuid(uuid, False)
+                self.hover_pick = None
+        else:
+            self.hover_pick = None
+        old_hover = qmyi.hover_object
+        if old_hover != obj:
+            qmyi.set_hover_object(obj)
+            if context.area is not None:
+                context.area.tag_redraw()
+        elif qmyi.edit_mode == "SEWING" and qmyi.edit_sub_mode == "ADD_SEWING1":
+            if (previous_pick != self.hover_pick
+                    or self.sewing_direction_changed(context, previous_location)):
+                if context.area is not None:
+                    context.area.tag_redraw()
+        if (previous_pick != self.hover_pick
+                and qmyi.edit_mode == "SEWING" and qmyi.edit_sub_mode != "ADD_SEWING1"):
+            # Only this mode draws what the pointer is over: the ends of the half
+            # under it have to be drawn before they can be picked. Every other
+            # mode's pass is the same whatever the pointer is over, so a hover
+            # there must not cost a pass.
+            self.id_pass_dirty = True
+            if context.area is not None:
+                context.area.tag_redraw()
+        return obj
+
     uniform_color_shader = None
 
-    def draw_id(self, context):
+    @staticmethod
+    def _id_view_state(context):
+        view2d = getattr(context.region, "view2d", None)
+        if view2d is None:
+            return None
+        try:
+            width = context.region.width
+            height = context.region.height
+            lower = view2d.region_to_view(0, 0)
+            upper = view2d.region_to_view(width, height)
+            return (round(float(lower[0]), 5), round(float(lower[1]), 5),
+                    round(float(upper[0]), 5), round(float(upper[1]), 5))
+        except Exception:
+            return None
+
+    def _id_state(self, node_tree, qmyi, width, height, view_state):
+        """Everything the ID pass draws that a redraw could have changed.
+
+        The buffer is in screen space, so this is the state a pick reads
+        against: the region, the view, the mode, and what the pass draws - the
+        patterns with the transforms it draws them through, the seams, and the
+        half whose ends it points at. A geometry edit and a selection are
+        carried by `id_pass_dirty`, which `draw` sets before it clears the flags
+        this would otherwise read, and which every write of `is_selected` sets.
+        """
+        parts = [width, height, qmyi.edit_mode, qmyi.edit_sub_mode, view_state]
+        if node_tree is not None:
+            patterns = node_tree.patterns
+            parts.append(len(patterns))
+            for pattern in patterns:
+                parts.append(int(pattern.global_uuid))
+                parts.append(bool(pattern.need_render_update))
+                parts.append(tuple(round(float(value), 6) for value in pattern.anchor))
+                parts.append(round(float(pattern.rotation), 9))
+                parts.append(bool(pattern.is_mirror))
+            if qmyi.edit_mode == "SEWING":
+                sewings = node_tree.sewings
+                parts.append(len(sewings))
+                for sewing in sewings:
+                    parts.append(int(sewing.global_uuid))
+                    parts.append(bool(sewing.need_render_update))
+                pick = self.hover_pick
+                parts.append(None if pick is None else
+                             (int(pick[0].global_uuid), pick[1], int(pick[2].global_uuid)))
+        return tuple(parts)
+
+    def draw_id(self, context, force=False):
         region = context.region
-        # create offscreen
         width, height = region.width, region.height
-        # One pass, one table: what a pick reads back is what this pass drew.
+        node_tree = get_active_node_tree(context)
+        qmyi = context.scene.qmyi
+        view_state = self._id_view_state(context)
+        mode_state = (qmyi.edit_mode, qmyi.edit_sub_mode)
+        state = self._id_state(node_tree, qmyi, width, height, view_state)
+        size_changed = (self.region_width != width or self.region_height != height
+                        or self.id_texture is None)
+        # One pass, one table: what a pick reads back is what this pass drew, so
+        # the pass is left out only when nothing it draws has changed. The buffer
+        # is in screen space, so a view that moved needs its pass at once: a pass
+        # held back hands the next pick the buffer of a view that is gone, and
+        # every id in it then lands on another element.
+        if (not force and not size_changed and not self.id_pass_dirty
+                and state == self.last_id_state):
+            return
         self.pick_of_id = {}
-        if self.region_width != width or self.region_height != height or self.id_texture is None:
+        if size_changed:
             self.region_width = width
             self.region_height = height
             # Borrowed, not owned: see ``_SESSION_OFFSCREENS``.
@@ -450,8 +583,6 @@ class TempDrawManager:
             shader.bind()
             gpu.state.point_size_set(15.0)
             gpu.state.blend_set("NONE")
-            node_tree = get_active_node_tree(context)
-            qmyi = context.scene.qmyi
             if node_tree is not None:
                 patterns = node_tree.patterns
                 points_renderer = MultiColorPointsRenderer()
@@ -468,6 +599,10 @@ class TempDrawManager:
                         if p.mesh_renderer is not None:
                             p.mesh_renderer.draw_fill_mesh(self.index_to_rgb(p.global_uuid), True)
                     elif qmyi.edit_mode == "EDGE":
+                        # One matrix for the whole pattern: every point of it is
+                        # taken through the same transform, and asking for it
+                        # per point was a third of this pass.
+                        matrix = p.calc_matrix()
                         edges = [*p.edges, *(e for il in p.internal_lines for e in il.edges)]
                         for e in edges:
                             e: Edge2D
@@ -496,14 +631,14 @@ class TempDrawManager:
                                 sp.get_temp_data()
                                 own = p.pick_id("spline_point", sp)
                                 self.pick_of_id[own] = (p, "spline_point", sp.global_uuid)
-                                points_renderer.add_point(p, sp, self.index_to_rgb(own))
+                                points_renderer.add_point(p, sp, self.index_to_rgb(own), matrix=matrix)
 
                         for v in p.vertices:
                             v: Vertex2D
                             v.get_temp_data()
                             own = p.pick_id("vertex", v)
                             self.pick_of_id[own] = (p, "vertex", v.global_uuid)
-                            points_renderer.add_point(p, v, self.index_to_rgb(own))
+                            points_renderer.add_point(p, v, self.index_to_rgb(own), matrix=matrix)
                     elif qmyi.edit_mode == "SEWING" and qmyi.edit_sub_mode == "ADD_SEWING1":
                         edges = [*p.edges, *(e for il in p.internal_lines for e in il.edges)]
                         for e in edges:
@@ -515,6 +650,11 @@ class TempDrawManager:
                     for s in node_tree.sewings:
                         self.draw_sewing_for_pick(s, points_renderer, pointed)
                 points_renderer.draw(15.0, draw_id=True)
+        self.id_pass_dirty = False
+        self.last_id_state = state
+        self.last_id_pass_time = time.perf_counter()
+        self.last_id_view_state = view_state
+        self.last_id_mode_state = mode_state
 
     def draw_sewing_points(self, shader, project) -> None:
         """Draw the points of every chain a half can be snapped to.
@@ -744,6 +884,16 @@ class TempDrawManager:
             rect_batch.draw(shader)
 
         patterns = project.patterns
+        # The ID pass reads the same flags this draw is about to clear, so what
+        # it would have seen is taken here and handed to it. Only the mode that
+        # draws seams looks at them: a seam's flag is set from the moment it
+        # exists and is only cleared by the update this draw makes in SEWING, so
+        # reading it in any other mode marked the pass dirty on every redraw.
+        if any(pattern.need_render_update for pattern in patterns):
+            self.id_pass_dirty = True
+        elif (qmyi.edit_mode == "SEWING"
+                and any(sewing.need_render_update for sewing in project.sewings)):
+            self.id_pass_dirty = True
         # The silhouette is the background of the pattern window, so it is drawn
         # before anything the patterns draw.
         if global_data.renderers_enabled:
@@ -850,19 +1000,31 @@ class TempDrawManager:
             for pattern in project.patterns:  # One transform per Sketch member.
                 if pattern.sketch_uuid != -1:
                     members_of.setdefault(int(pattern.sketch_uuid), []).append(pattern)
+            # One pair of handles per edge and member, however many of that
+            # edge's points are selected: a selection of a bunch of points used
+            # to draw the same handles once per point.
+            drawn_handles = set()
             for obj in project.get_selected_objects_by_mode("EDGE", strict=False):
                 owner = owner_pattern(obj)
                 if owner is None:
                     continue
+                # The parent is the same for every member of the chain, so it is
+                # asked for once here and not once per member.
+                parent = obj.get_parent() if isinstance(obj, Vertex2D) else None
                 for member in members_of.get(int(owner.sketch_uuid), ()):
                     if isinstance(obj, Edge2D):
                         obj.renderer.draw(SELECTED_EDGE_COLOR, 3, pattern=member)
-                        obj.renderer.draw_handles((0, 1, 0, 1), 2, pattern=member)
+                        pair = (obj.as_pointer(), member.as_pointer())
+                        if pair not in drawn_handles:
+                            drawn_handles.add(pair)
+                            obj.renderer.draw_handles((0, 1, 0, 1), 2, pattern=member)
                     elif isinstance(obj, Vertex2D):
                         points_renderer.add_point(member, obj)
-                        parent = obj.get_parent()
                         if isinstance(parent, Edge2D):
-                            parent.renderer.draw_handles((0, 1, 0, 1), 2, pattern=member)
+                            pair = (parent.as_pointer(), member.as_pointer())
+                            if pair not in drawn_handles:
+                                drawn_handles.add(pair)
+                                parent.renderer.draw_handles((0, 1, 0, 1), 2, pattern=member)
         if in_edge_mode and qmyi.edit_sub_mode in ("ADD_VERTEX", "ADD_SPLINE_POINT"):
             if project.nearest_point is not None:
                 points_renderer.add_point(project.patterns[project.nearest_pattern], project.nearest_point)

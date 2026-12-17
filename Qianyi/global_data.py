@@ -6,6 +6,13 @@ temp_draw_manager: 'TempDrawManager' = None
 
 temp_data = []
 uuid2obj = {}
+# Session-only ownership links for geometry elements. The pattern editor asks
+# for these links during every redraw, so rebuilding them with the identity map
+# avoids a costly RNA path lookup after load and undo.
+parent_uuid2obj = {}
+# GPU renderers survive Blender undo when their owning geometry is unchanged.
+# They are session-only and are discarded when a file is replaced.
+renderer_cache = {}
 
 # Renderers (gizmos, viewport batches) need a GPU context. The data path - the
 # payload the simulation engine receives, the scene capture package - must also

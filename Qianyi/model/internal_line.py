@@ -5,7 +5,7 @@ from bpy.utils import register_classes_factory
 
 from .section import Section
 from .geometry import Edge2D
-from .model_data import ModelData, define_temp_prop, resolve_sketch, Selectable
+from .model_data import ModelData, define_temp_prop, resolve_sketch, Selectable, register_parent
 from .. import global_data
 from ..utilities.console import console
 
@@ -59,6 +59,7 @@ class InternalLine(PropertyGroup, ModelData, Selectable):
         sketch = self.sketch
         if sketch is not None:
             sketch.own(edge)
+            register_parent(edge, self)
         else:
             edge.get_temp_data()
         edge.vertex_index[0] = start_idx

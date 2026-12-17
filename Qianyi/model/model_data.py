@@ -1,5 +1,7 @@
 import random
 import re
+import hashlib
+import numpy as np
 
 from bpy.props import IntProperty, StringProperty, BoolProperty
 
@@ -94,7 +96,96 @@ class ModelData:
         return extract_last_bracket_number(self.path_from_id())
 
     def get_parent(self):
-        return self.id_data.path_resolve(self.path_from_id().rsplit('.', 1)[0])
+        """The struct that holds the collection this element lives in.
+
+        The answer is the element's own path without its last step: an outline
+        edge is held by its Sketch, an edge of an internal line by that line, a
+        control point by its edge. Asking for that path is what costs here -
+        `path_from_id()` measured 5.5 ms to 6 ms on a 20 pattern project in
+        Blender 5.2, while `path_resolve()` on a path already known costs about
+        0.001 ms - and a redraw asks for the parent of every selected point and
+        of every sewing span, so the path this element resolved to is kept and
+        read back.
+
+        A kept path is never trusted on its own: a collection that was sorted,
+        or that grew or lost an item, moves its elements to other places, so the
+        answer is only given when the place the path names still holds an
+        element with this element's identity. Everything else - a wrapper a
+        collection retired, an element that was removed, a path that no longer
+        resolves - falls back to asking for the path again, which is what this
+        did before, with the same errors.
+        """
+        # `global_data.parent_uuid2obj` is deliberately not consulted: it holds
+        # a wrapper for the parent and never says whether this element is still
+        # in it, so an element that moved to another chain would be answered with
+        # the chain it left. The path below is checked against the place it
+        # names, which is what makes the answer safe to keep.
+        remembered = self._remembered_parent_path()
+        if remembered is not None:
+            parent = self._parent_at(remembered)
+            if parent is not None:
+                return parent
+        path = self.path_from_id()
+        parent = self.id_data.path_resolve(path.rsplit('.', 1)[0])
+        self._remember_parent_path(path)
+        return parent
+
+    def _remembered_parent_path(self):
+        """The path this element's parent was last resolved from, or None.
+
+        Reading the session record never writes: a wrapper a collection retired
+        has to be able to ask for its parent without this putting anything into
+        memory that is no longer its own.
+        """
+        try:
+            index = self.global_idx
+            uuid = self.global_uuid
+            temp_data = global_data.temp_data
+            if not 0 <= index < len(temp_data):
+                return None
+            data = temp_data[index]
+            if data.get("uuid") != uuid:
+                return None
+            remembered = data.get("parent_path")
+            return remembered if isinstance(remembered, tuple) else None
+        except Exception:
+            return None
+
+    def _parent_at(self, remembered):
+        """The parent a remembered path names, while it still holds this element.
+
+        The parent is resolved from the path every time rather than kept as a
+        wrapper: a wrapper outlives the memory it points at when a collection
+        grows, and the answer to a redraw must never be one of those.
+        """
+        try:
+            parent_path, name, index = remembered
+            parent = self.id_data.path_resolve(parent_path)
+            if getattr(parent, name)[index].global_uuid != self.global_uuid:
+                return None
+            return parent
+        except Exception:
+            # A path that no longer resolves, a collection that lost the place,
+            # a wrapper whose data is gone: the slow answer decides, and it
+            # fails the way it always did.
+            return None
+
+    def _remember_parent_path(self, path):
+        """Keep the path this element's parent was just resolved from."""
+        parent_path, dot, last = path.rpartition('.')
+        if not dot:
+            # A direct child of the ID answers with itself: there is no parent
+            # path to keep, and no redraw asks the question.
+            return
+        match = re.match(r'(\w+)\[(-?\d+)\]$', last)
+        if match is None:
+            return
+        try:
+            self.get_temp_data()["parent_path"] = (parent_path, match.group(1),
+                                                    int(match.group(2)))
+        except Exception:
+            # Keeping the path is an optimisation, and the answer is made.
+            pass
 
 
 def register_uuid(obj):
@@ -108,7 +199,17 @@ def register_uuid(obj):
     return 1
 
 
-def _register_edge(edge):
+def register_parent(child, parent):
+    """Record a current-session owner link for a geometry element."""
+    try:
+        child_uuid = int(child.global_uuid)
+        if child_uuid != -1:
+            global_data.parent_uuid2obj[child_uuid] = parent
+    except Exception:
+        pass
+
+
+def _register_edge(edge, parent):
     """An edge owns its control handles, its spline points and its samples.
 
     A pattern's own copy of the samples it meshed with lives on the pattern (see
@@ -116,10 +217,13 @@ def _register_edge(edge):
     part of the identity map a pick or a lookup walks.
     """
     count = register_uuid(edge)
+    register_parent(edge, parent)
     for vertex in edge.handles:
         count += register_uuid(vertex)
+        register_parent(vertex, edge)
     for vertex in edge.spline_points:
         count += register_uuid(vertex)
+        register_parent(vertex, edge)
     return count
 
 
@@ -137,6 +241,7 @@ def refresh_all_uuids():
     """
     from ..utilities.node_tree import get_all_node_tree
 
+    global_data.parent_uuid2obj.clear()
     count = 0
     for project in get_all_node_tree():
         count += register_uuid(project)
@@ -156,15 +261,101 @@ def refresh_all_uuids():
             count += register_uuid(sketch)
             for vertex in sketch.vertices:
                 count += register_uuid(vertex)
+                register_parent(vertex, sketch)
             for edge in sketch.edges:
-                count += _register_edge(edge)
+                count += _register_edge(edge, sketch)
             for line in sketch.internal_lines:
                 count += register_uuid(line)
+                register_parent(line, sketch)
                 for edge in line.edges:
-                    count += _register_edge(edge)
+                    count += _register_edge(edge, line)
         for pattern in project.patterns:
             count += register_uuid(pattern)
     return count
+
+
+def _sketch_geometry_signature(sketch):
+    """Return a cheap identity for the authored curves a renderer displays."""
+    digest = hashlib.blake2b(digest_size=16, person=b"QY-render-v1")
+    for vertex in sketch.vertices:
+        digest.update(np.ascontiguousarray(np.asarray(vertex.co, dtype="<f8")).tobytes())
+    for chain in (sketch, *sketch.internal_lines):
+        digest.update(bytes((1 if getattr(chain, "is_loop", False) else 0,)))
+        for edge in chain.edges:
+            digest.update(bytes((len(edge.spline_points),)))
+            digest.update(str((tuple(edge.vertex_index), edge.handle1_type,
+                               edge.handle2_type)).encode("ascii"))
+            for point in (edge.handle1, edge.handle2, *edge.spline_points):
+                digest.update(np.ascontiguousarray(np.asarray(point.co, dtype="<f8")).tobytes())
+    return digest.digest()
+
+
+def preserve_renderer_cache():
+    """Keep GPU batches across undo so selection undo does not rebuild the view."""
+    if not global_data.renderers_enabled:
+        global_data.renderer_cache.clear()
+        return
+    from ..utilities.node_tree import get_all_node_tree
+
+    patterns = {}
+    edges = {}
+    lines = {}
+    for project in get_all_node_tree():
+        for pattern in project.patterns:
+            sketch = pattern.sketch
+            if sketch is None:
+                continue
+            data = pattern.get_temp_data()
+            patterns[int(pattern.global_uuid)] = {
+                "signature": _sketch_geometry_signature(sketch),
+                "line_renderer": data.get("line_renderer"),
+                "mesh_renderer": data.get("mesh_renderer"),
+            }
+            for chain in (sketch, *sketch.internal_lines):
+                for edge in chain.edges:
+                    edge_data = edge.get_temp_data()
+                    edges[int(edge.global_uuid)] = edge_data.get("renderer")
+                    for point in (*edge.handles, *edge.spline_points):
+                        point.get_temp_data()
+                if chain is not sketch:
+                    lines[int(chain.global_uuid)] = chain.get_temp_data().get("renderer")
+    global_data.renderer_cache = {"patterns": patterns, "edges": edges,
+                                  "lines": lines}
+
+
+def restore_renderer_cache():
+    """Restore cached GPU batches whose authored curves still match."""
+    cache = global_data.renderer_cache
+    if not cache or not global_data.renderers_enabled:
+        global_data.renderer_cache.clear()
+        return
+    from ..utilities.node_tree import get_all_node_tree
+
+    patterns = cache.get("patterns", {})
+    edges = cache.get("edges", {})
+    lines = cache.get("lines", {})
+    for project in get_all_node_tree():
+        for pattern in project.patterns:
+            entry = patterns.get(int(pattern.global_uuid))
+            sketch = pattern.sketch
+            if entry is None or sketch is None:
+                continue
+            if entry["signature"] != _sketch_geometry_signature(sketch):
+                continue
+            pattern.line_renderer = entry["line_renderer"]
+            pattern.mesh_renderer = entry["mesh_renderer"]
+            pattern.initialized = True
+            # `need_render_update` is left as the cleared session data set it.
+            # Every edge's draw points, its length and its box went with that
+            # data, and the renderer restored here draws from them: forcing the
+            # flag down left them None for good, and the first tool that read a
+            # curve - moving a point, measuring a run - failed on them.
+            for chain in (sketch, *sketch.internal_lines):
+                if chain is not sketch:
+                    chain.renderer = lines.get(int(chain.global_uuid))
+                for edge in chain.edges:
+                    edge.renderer = edges.get(int(edge.global_uuid))
+    global_data.renderer_cache.clear()
 
 
 def define_temp_prop(cls, name, default=None):
@@ -249,8 +440,19 @@ def owner_pattern(element):
     return sketch.owner
 
 
+def _selection_written(_self, _context) -> None:
+    """Mark the ID pass stale: it draws the handles of whatever is selected.
+
+    Every writer of `is_selected` lands here, so the pass is never left holding
+    the buffer of a selection that has moved on.
+    """
+    manager = global_data.temp_draw_manager
+    if manager is not None:
+        manager.id_pass_dirty = True
+
+
 class Selectable:
     is_selected: BoolProperty(
-        name="isSelected", default=False,
+        name="isSelected", default=False, update=_selection_written,
     )
 

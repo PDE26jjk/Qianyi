@@ -30,6 +30,7 @@ def release_simulation_before_load(_filepath):
     from .simulation.simulation_manager import simulation_manager
 
     invalidate_after_undo()
+    global_data.renderer_cache.clear()
     # Unlike an undo in the same document, a file change can give the
     # same object names to entirely different garments.
     simulation_manager.clear_animation_cache()
@@ -46,12 +47,21 @@ def refresh_identities_on_load(_dummy=None):
     attempting it, which is what crashed a session that drew before anything
     else had touched the project.
     """
-    from .model.model_data import refresh_all_uuids
+    from .model.model_data import (refresh_all_uuids, register_parent,
+                                   restore_renderer_cache)
     from .model.sewing_guard import seam_error
 
     global_data.uuid2obj.clear()
+    global_data.parent_uuid2obj.clear()
     global_data.temp_data.clear()
     refresh_all_uuids()
+    restore_renderer_cache()
+    manager = global_data.temp_draw_manager
+    if manager is not None:
+        # A loaded file names its elements afresh, so the buffer the last
+        # session drew says nothing about the one that is open now.
+        manager.id_pass_dirty = True
+        manager.last_id_state = None
     for scene in bpy.data.scenes:  # The first hover may run in a read-only context.
         scene.qmyi.get_temp_data()
     # Materialize session slots before any read-only drawing or picking callback.
@@ -73,8 +83,10 @@ def refresh_identities_on_load(_dummy=None):
                     sketch.own(chain)
                 for edge in chain.edges:
                     sketch.own(edge)
+                    register_parent(edge, chain)
                     for point in (*edge.handles, *edge.spline_points):
                         sketch.own(point)
+                        register_parent(point, edge)
         for pattern in tree.patterns:  # Restore owners before a draw needs them.
             if pattern.sketch is not None and pattern.sketch.owner is None:
                 pattern.sketch.owner = pattern
@@ -106,6 +118,10 @@ def register_full():
 
 
 def unregister_full():
+    # GPU batches kept for an undo can only be released while Blender is still
+    # tearing down its registered add-on state.
+    global_data.renderer_cache.clear()
+    global_data.parent_uuid2obj.clear()
     if release_simulation_before_load in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(release_simulation_before_load)
     if refresh_identities_on_load in bpy.app.handlers.load_post:

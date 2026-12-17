@@ -6,7 +6,7 @@ from bpy.props import FloatVectorProperty, CollectionProperty, EnumProperty, Int
 from bpy.types import PropertyGroup
 from bpy.utils import register_classes_factory
 
-from .model_data import ModelData, define_temp_prop, resolve_sketch, Selectable
+from .model_data import ModelData, define_temp_prop, resolve_sketch, Selectable, register_parent
 from .section import Section
 from .. import global_data
 from ..utilities.console import console
@@ -165,6 +165,7 @@ class Edge2D(PropertyGroup, ModelData, Selectable):
             for point in (points or ()):  # loop: one point object per control point
                 handle = self.spline_points.add()
                 handle.get_temp_data()
+                register_parent(handle, self)
                 handle.co = (float(point[0]), float(point[1]))
             handle1_type = handle1_type or "VECTOR"
             handle2_type = handle2_type or "VECTOR"
@@ -195,6 +196,7 @@ class Edge2D(PropertyGroup, ModelData, Selectable):
     def add_edge_point(self, position):
         point = self.spline_points.add()
         point.get_temp_data()
+        register_parent(point, self)
         point.co = position
         return point
 

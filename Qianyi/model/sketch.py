@@ -28,7 +28,7 @@ from ..utilities.console import console
 from ..utilities.curve_fit import polyline_length, resample_by_arc_length
 from .geometry import Edge2D, Vertex2D
 from .internal_line import InternalLine
-from .model_data import ModelData, define_temp_prop, Selectable
+from .model_data import ModelData, define_temp_prop, Selectable, register_parent
 from .section import SectionRaw
 
 # The points the editor draws for one edge: parametric samples of the curve the
@@ -153,6 +153,7 @@ class Sketch(PropertyGroup, ModelData, Selectable):
         element.get_temp_data()
         element.sketch_temp = self
         element.sketch_uuid = self.global_uuid
+        register_parent(element, self)
         return element
 
     def add_vertex(self, position) -> int:

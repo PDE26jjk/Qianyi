@@ -13,7 +13,7 @@ from ..utilities.console import console
 from ..utilities.node_tree import get_active_node_tree
 from .. import global_data
 from ..declarations import Operators
-from .select import mode_property, update_selection_cache, _clear_selection
+from .select import mode_property, update_selection_cache_batch, _clear_selection
 
 
 # ───────────────────────── 辅助函数 ─────────────────────────
@@ -134,6 +134,9 @@ class NODE_OT_qmyi_select_box(Operator):
         id_texture = draw_manager.id_texture
         if id_texture is None:
             return False
+        # The buffer is the one the window's last draw made. The pass belongs to
+        # that callback, and redrawing it from here would put every id somewhere
+        # else on screen than the frame these pixels are read against.
         region = context.region
         if (draw_manager.region_width != region.width
                 or draw_manager.region_height != region.height):
@@ -193,7 +196,10 @@ class NODE_OT_qmyi_select_box(Operator):
                 _clear_selection(project.selected_edges)
             elif edit_mode == "SEWING":
                 _clear_selection(project.selected_sewings)
-        # ── 逐个更新框内实体的选择状态 ──
+        # Resolve the hits once. Updating an RNA selection collection for every
+        # pixel hit makes a large box quadratic in the number of selected points.
+        resolved = []
+        active_patterns = {}
         for uuid in unique_uuids:
             # The pass draws each (pattern, element) pair with an id of its own, so
             # the id is resolved through the table it left behind; the element's
@@ -204,33 +210,39 @@ class NODE_OT_qmyi_select_box(Operator):
             if obj is None or not hasattr(obj, "is_selected"):
                 continue
             if edit_mode == "PATTERN":
-                update_selection_cache(
-                    project.selected_patterns, obj, mode, is_replace
-                )
-                if obj.is_selected:
-                    for i, p in enumerate(project.patterns):
-                        if p == obj:
-                            project.active_pattern_index = i
-                            break
+                resolved.append(obj)
+                if picked is not None:
+                    active_patterns[int(picked[0].global_uuid)] = picked[0]
             elif edit_mode == "EDGE":
                 type_name = type(obj).__name__
                 if "Vertex" in type_name:
-                    update_selection_cache(
-                        project.selected_vertices, obj, mode, is_replace
-                    )
-                # The box drew one id per (pattern, element) pair, so the member
-                # the last one came from is the pattern the tools then work in.
-                if picked is not None and obj.is_selected:
-                    project.set_active_pattern(picked[0])
+                    resolved.append(obj)
+                    if picked is not None:
+                        active_patterns[int(picked[0].global_uuid)] = picked[0]
                 # box select not handle edges
                 # elif "Edge" in type_name:
                 #     update_selection_cache(
                 #         project.selected_edges, obj, mode, is_replace
                 #     )
             elif edit_mode == "SEWING":
-                update_selection_cache(
-                    project.selected_sewings, obj, mode, is_replace
-                )
+                resolved.append(obj)
+
+        if edit_mode == "PATTERN":
+            update_selection_cache_batch(
+                project.selected_patterns, resolved, mode, is_replace)
+            index_by_uuid = {int(p.global_uuid): i for i, p in enumerate(project.patterns)}
+            selected_patterns = [p for p in resolved if p.is_selected]
+            if selected_patterns:
+                project.active_pattern_index = index_by_uuid.get(
+                    int(selected_patterns[-1].global_uuid), project.active_pattern_index)
+        elif edit_mode == "EDGE":
+            update_selection_cache_batch(
+                project.selected_vertices, resolved, mode, is_replace)
+            if active_patterns and mode != "SUBTRACT":
+                project.set_active_pattern(list(active_patterns.values())[-1])
+        elif edit_mode == "SEWING":
+            update_selection_cache_batch(
+                project.selected_sewings, resolved, mode, is_replace)
         context.area.tag_redraw()
         return True
 

@@ -33,6 +33,9 @@ def update_selection_cache(collection, target_obj, mode, is_replace_mode):
     :param is_replace_mode: 是否是替换模式 (即没有按 Shift/Ctrl)
     """
 
+    manager = global_data.temp_draw_manager
+    if manager is not None:
+        manager.id_pass_dirty = True
     uuid = target_obj.get_temp_data()['uuid']
     found_index = -1
     for i, item in enumerate(collection):
@@ -66,6 +69,47 @@ def update_selection_cache(collection, target_obj, mode, is_replace_mode):
     return should_select
 
 
+def update_selection_cache_batch(collection, targets, mode, is_replace_mode):
+    """Apply one selection operation without scanning the RNA collection per hit."""
+    manager = global_data.temp_draw_manager
+    if manager is not None:
+        manager.id_pass_dirty = True
+    existing = [int(item.uuid) for item in collection if int(item.uuid) != -1]
+    existing_set = set(existing)
+    picked = []
+    picked_set = set()
+    for target in targets:
+        uuid = int(target.global_uuid)
+        if uuid == -1 or uuid in picked_set:
+            continue
+        picked.append(target)
+        picked_set.add(uuid)
+
+    if mode == "SUBTRACT":
+        final = existing_set - picked_set
+    elif mode == "TOGGLE":
+        final = existing_set ^ picked_set
+    elif is_replace_mode:
+        final = picked_set
+    else:
+        final = existing_set | picked_set
+
+    changed = existing_set | picked_set
+    for uuid in changed:
+        obj = global_data.get_obj_by_uuid(uuid, check_uuid=False)
+        if obj is not None:
+            obj.is_selected = uuid in final
+
+    # Rebuild once, preserving the previous order and appending new hits.
+    collection.clear()
+    ordered = [uuid for uuid in existing if uuid in final]
+    ordered.extend(uuid for uuid in picked_set if uuid in final and uuid not in existing_set)
+    for uuid in ordered:
+        entry = collection.add()
+        entry.uuid = uuid
+    return final
+
+
 def _clear_selection(collection):
     for item in collection:
         if item.uuid != -1:
@@ -89,7 +133,10 @@ class NODE_OT_qmyi_select(Operator):
 
     def execute(self, context: Context):
         qmyi = context.scene.qmyi
-
+        # The click takes what the hover already resolved. The ID pass belongs to
+        # the window's draw callback; redrawing it from here puts every id
+        # somewhere else on screen than the frame the pointer was read against,
+        # which is how a click landed on an element the hover never showed.
         hit = qmyi.hover_object is not None and qmyi.hover_object.global_uuid != -1
         if hit and not hasattr(qmyi.hover_object, "is_selected"):
             return {"CANCELLED"}  # 或者 PASS_THROUGH

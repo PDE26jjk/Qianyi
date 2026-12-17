@@ -512,6 +512,11 @@ def run_candidates(project, run, exclude_side_uuid=None) -> list:
 
     for point in run_points(run):  # loop: one point of the chain per entry
         add(point, "vertex", None)
+    # Whether a seam runs on this chain is answered by the chain's own edges: a
+    # span's edge is on it when it is one of them. Asking the edge for its parent
+    # answered the same thing at the price of a path per span - 84 of them on a
+    # 42 seam project, each costing milliseconds the first time it is asked.
+    chain_edges = {int(edge.global_uuid) for edge in run_edges(run)}
     for sewing in getattr(project, "sewings", ()):  # loop: one seam per entry
         for side in (sewing.side1, sewing.side2):
             if exclude_side_uuid is not None and side.global_uuid == exclude_side_uuid:
@@ -519,7 +524,7 @@ def run_candidates(project, run, exclude_side_uuid=None) -> list:
             for span in side.spans:  # loop: one drawn run of that side per step
                 if span.line1 is None:
                     continue
-                if run_key(run_of(span.line1)) != run_key(run):
+                if int(span.line1.global_uuid) not in chain_edges:
                     continue
                 try:
                     for line, pos in ((span.line1, span.pos1), (span.line2, span.pos2)):

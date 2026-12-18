@@ -55,41 +55,42 @@ def get_mouse_position_on_plane(context, event, plane_point, plane_normal):
     return hit_location
 
 
-# https://devtalk.blender.org/t/pick-material-under-mouse-cursor/6978/6
-def get_triangle_with_scene_ray_cast(context, event):
-    """使用 Blender 场景级别的 ray_cast - 最高效"""
-    region = context.region
-    rv3d = context.region_data
-    coord = event.mouse_region_x, event.mouse_region_y
-
-    # get the ray from the viewport and mouse
-    direction = view3d_utils.region_2d_to_vector_3d(region, rv3d, coord).normalized()
-    origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, coord)
-
+def pick_simulated_triangle(context, simulator, origin, direction):
+    """Use the visible surface for occlusion and the solver for triangle IDs."""
+    if simulation_manager.need_to_set_data:
+        return None
     depsgraph = context.evaluated_depsgraph_get()
-    # console_print(origin, direction,depsgraph)
+    success, location, _, polygon, obj, _ = context.scene.ray_cast(
+        depsgraph=depsgraph, origin=origin, direction=direction)
+    if not success or obj.type != 'MESH' or not obj.qmyi_simulation_props.is_pattern_mesh:
+        return None
 
-    # 调用 ray_cast
-    result = context.scene.ray_cast(
-        depsgraph=depsgraph,
-        origin=origin,
-        direction=direction,
-    )
+    # Excluded meshes can retain an old index. Solidify rims have no cloth face.
+    index = obj.qmyi_simulation_props.simulation_index
+    active = simulation_manager.simulated_objects
+    if not 0 <= index < len(active) or active[index]['obj'] != obj:
+        return None
+    polygons = obj.evaluated_get(depsgraph).data.polygons
+    if not 0 <= polygon < len(polygons) or polygons[polygon].loop_total != 3:
+        return None
 
-    # 结果是命名元组
-    # result: (success: bool, location: Vector, normal: Vector, index: int, object: Object, matrix: Matrix)
+    triangles = active[index]['triangles'].reshape(-1, 3)
+    if hasattr(simulator, 'ray_pick'):
+        hit = simulator.ray_pick(tuple(origin), tuple(direction))
+        if hit is None:
+            return None
+        mesh, triangle, point, _ = hit
+        if mesh != index or not 0 <= triangle < len(triangles):
+            return None
+        return index, triangle, Vector(point)
 
-    success, location, normal, index, obj, matrix = result
-    if success:
-        return {
-            'object': obj,
-            'polygon_index': index,
-            'location': location,
-            'normal': normal,
-            'matrix': matrix
-        }
-
-    return None
+    # Legacy builds can only use a face whose three corners still match the
+    # exact triangle sent to the solver. Never guess a generated shell's ID.
+    if not 0 <= polygon < len(triangles):
+        return None
+    if not np.array_equal(polygons[polygon].vertices, triangles[polygon]):
+        return None
+    return index, polygon, location
 
 
 class VIEW3D_OT_qmyi_pick3d(Operator, StateOperator):
@@ -127,23 +128,18 @@ class VIEW3D_OT_qmyi_pick3d(Operator, StateOperator):
         def cb1(_self, _context):
             co = _self.point_position
             self.origin_mouse_location = co
-            res = get_triangle_with_scene_ray_cast(_context, _self.event)
-            if res is not None:
-                obj = res['object']
-                if obj.type == 'MESH' and obj.qmyi_simulation_props.is_pattern_mesh:
-                    # Excluded meshes remain visible and can retain an old index.
-                    index = obj.qmyi_simulation_props.simulation_index
-                    active = simulation_manager.simulated_objects
-                    if not 0 <= index < len(active) or active[index]['obj'] != obj:
-                        return
-                    self.hit = True
-                    self.initial_hit_location = res['location']
-                    self.hit_obj_index = index
-                    self.hit_tri_index = res['polygon_index']
-                    self.pick_index = simulator.pick_triangle(self.hit_obj_index, self.hit_tri_index,
-                                                              np.array(self.initial_hit_location))
-                    console_print(self.pick_index, self.hit_obj_index, self.hit_tri_index, self.initial_hit_location)
-            console_print(res)
+            region, rv3d = _context.region, _context.region_data
+            coord = _self.event.mouse_region_x, _self.event.mouse_region_y
+            origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, coord)
+            direction = view3d_utils.region_2d_to_vector_3d(region, rv3d, coord).normalized()
+            hit = pick_simulated_triangle(_context, simulator, origin, direction)
+            if hit is None:
+                return
+            mesh, triangle, point = hit
+            self.pick_index = simulator.pick_triangle(mesh, triangle, np.asarray(point))
+            if self.pick_index >= 0:
+                self.initial_hit_location = point
+                self.hit = True
 
         p1state.succeed_cb.append(cb1)
 

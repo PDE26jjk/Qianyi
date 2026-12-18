@@ -79,6 +79,7 @@ def main():
 
     if args.blank:
         log("blank session; no scene file")
+        check("state ignores non-project node groups", lambda: _mixed_node_groups(qyapi))
         check("projects.list() on an empty scene", lambda: qyapi.projects.list())
         check("a pattern call before any project", lambda: _no_project(qyapi))
         check("projects.create()", lambda: _project_create(qyapi))
@@ -515,6 +516,32 @@ class _NoStatisticsEngine:
     """An engine object that reports nothing, for the pass-through rule."""
 
 
+def _mixed_node_groups(qyapi):
+    settings = bpy.context.scene.qmyi
+    previous = settings.active_project_index
+    shader = bpy.data.node_groups.new("Material helper", "ShaderNodeTree")
+    created = []
+    try:
+        settings.active_project_index = bpy.data.node_groups.find(shader.name)
+        snapshot = qyapi.state()
+        assert snapshot["projects"] == [] and snapshot["active_project"] is None, snapshot
+        for name in ("Draft A", "Draft B"):
+            created.append(qyapi.projects.create(name)["name"])
+        settings.active_project_index = bpy.data.node_groups.find(shader.name)
+        index = settings.active_project_index
+        active = qyapi.state()["active_project"]
+        assert active in created and active == qyapi.projects.list()["active"] == qyapi.projects.active()["name"]
+        assert settings.active_project_index == index
+        qyapi.projects.activate(created[1])
+        assert qyapi.state()["active_project"] == created[1]
+    finally:
+        for name in reversed(created):
+            qyapi.projects.remove(name)
+        bpy.data.node_groups.remove(shader)
+        settings.active_project_index = previous
+    return "empty, fallback and explicit selection"
+
+
 def _no_project(qyapi):
     error = _raise(lambda: qyapi.patterns.create([[0.0, 0.0], [50.0, 0.0], [50.0, 30.0]]))
     return {"refused": isinstance(error, qyapi.QyapiError), "message": str(error),
@@ -522,7 +549,7 @@ def _no_project(qyapi):
 
 
 def _project_create(qyapi):
-    """A create must leave a project a pattern call can use, and the tree alone must not."""
+    """Check a newly created project and record how a bare tree behaves."""
     from qmyi.declarations import Panels
 
     created = qyapi.projects.create("probe project")
@@ -534,6 +561,10 @@ def _project_create(qyapi):
                                        if group == plain][0]
     raw_error = _raise(lambda: qyapi.patterns.create([[0.0, 0.0], [40.0, 0.0],
                                                       [40.0, 20.0]], name="raw"))
+    # A bare tree can now initialize its own default fabric and create a mesh.
+    # Remove that mesh along with the temporary tree before later simulation checks.
+    if plain.patterns:
+        plain.remove_patterns(list(plain.patterns), expand_groups=False)
     bpy.data.node_groups.remove(plain)
     qyapi.projects.activate("probe project")
     return {"created": {key: created[key] for key in
@@ -541,7 +572,7 @@ def _project_create(qyapi):
             "requested_name": created["requested_name"],
             "listing": [(entry["name"], entry["active"]) for entry in listing["projects"]],
             "active": listing["active"],
-            "node_tree_alone_error": type(raw_error).__name__}
+            "node_tree_alone_error": type(raw_error).__name__ if raw_error else None}
 
 
 def _pattern_after_create(qyapi):

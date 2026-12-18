@@ -582,15 +582,8 @@ def _scene():
 
 
 def _active_project_name():
-    scene = _scene()
-    qmyi = getattr(scene, "qmyi", None)
-    if qmyi is None:
-        return None
-    index = int(qmyi.active_project_index)
-    groups = bpy.data.node_groups
-    if 0 <= index < len(groups):
-        return groups[index].name
-    return None
+    project = _address.active_project()
+    return project.name if project is not None else None
 
 
 def _fabric_name(pattern):

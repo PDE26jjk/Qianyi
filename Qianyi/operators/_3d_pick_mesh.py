@@ -73,7 +73,6 @@ def get_triangle_with_scene_ray_cast(context, event):
         depsgraph=depsgraph,
         origin=origin,
         direction=direction,
-        distance=100.0  # 最大距离
     )
 
     # 结果是命名元组

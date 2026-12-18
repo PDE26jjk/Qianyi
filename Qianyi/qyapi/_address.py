@@ -88,6 +88,11 @@ def outline_report(pattern):
 
 
 def pattern_or_refuse(project, name):
+    if isinstance(name, dict):
+        from .refs import _pattern
+        pattern = _pattern(project, name)
+        ensure_current(pattern)
+        return pattern
     matches = [index for index, pattern in enumerate(project.patterns)
                if pattern.name == name]
     if len(matches) > 1:
@@ -95,7 +100,8 @@ def pattern_or_refuse(project, name):
         # can collide with a hand-made pattern. Addressing must not guess.
         raise QyapiError(f"{len(matches)} patterns are named {name!r}",
                          (f"indexes: {', '.join(str(index) for index in matches)}",
-                          "rename one of them, or read them with qyapi.patterns.list()"))
+                          "rename one of them, or read them with qyapi.patterns.list()"),
+                         code="AMBIGUOUS_NAME", entity=name)
     if matches:
         pattern = project.patterns[matches[0]]
         ensure_current(pattern)
@@ -154,6 +160,13 @@ def chain_of(pattern):
 
 def edge_or_refuse(pattern, reference):
     """An edge by its index or by its label; returns (edge, index)."""
+    if isinstance(reference, dict):
+        from .refs import _match, _project
+        _project(reference, pattern.project)
+        if reference.get("pattern_id") != pattern.global_uuid:
+            raise QyapiError("Wrong edge owner", code="STALE_REFERENCE", entity=reference)
+        index, edge = _match(pattern.edges, reference, "edge")
+        return edge, index
     if isinstance(reference, str):
         found = [entry for entry in enumerate(pattern.edges)
                  if entry[1].name == reference]
@@ -162,7 +175,8 @@ def edge_or_refuse(pattern, reference):
             raise QyapiError(
                 f"pattern {pattern.name!r} has no edge labelled {reference!r}",
                 (f"labels: {', '.join(labels) or '(none)'}",
-                 "an edge index works for every pattern"))
+                 "an edge index works for every pattern"), code="UNKNOWN_LABEL",
+                entity={"pattern": pattern.name, "label": reference})
         if len(found) > 1:
             raise QyapiError(f"pattern {pattern.name!r} has {len(found)} edges "
                              f"labelled {reference!r}",
@@ -221,7 +235,9 @@ def side_entry(sewing, side_number):
 
 def sewing_entry(project, sewing, index, section_error=None):
     """One sewing, with both sides and its stitch count when that can be read."""
+    from .refs import _ref
     entry = {
+        "ref": _ref(project, "seam", sewing),
         "index": int(index),
         "sides": [side_entry(sewing, 1), side_entry(sewing, 2)],
         "color": [float(value) for value in sewing.color],
@@ -325,3 +341,16 @@ def write_done(message):
     from . import end_write
 
     return end_write(message)
+
+
+def authoring(fn):
+    """Protect outstanding stepped results before the first scene mutation."""
+    from functools import wraps
+
+    @wraps(fn)
+    def guarded(*args, **kwargs):
+        from . import sim
+        sim._require_synced()
+        return fn(*args, **kwargs)
+
+    return guarded

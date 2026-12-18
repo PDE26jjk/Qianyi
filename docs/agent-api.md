@@ -10,8 +10,8 @@ only run Python can read the same text with `print(qyapi.help())` and
 
 ```python
 import bpy, importlib             # any session where the add-on is registered
-addon = next(key for key in bpy.context.preferences.addons
-             if key.endswith(".Qianyi"))
+addon = next(key for key in bpy.context.preferences.addons.keys()
+             if key.split(".")[-1] == "Qianyi")
 qyapi = importlib.import_module(addon + ".qyapi")
 ```
 
@@ -27,6 +27,36 @@ writing into `sys.modules` from the add-on, and Blender reports a top-level
 module whose file lives inside an extension as a policy violation.
 
 ## Discovery
+
+Start with the [agent fitting guide](agent-fitting.md), the [native garment
+format](garment-v1.md) and the [headless cuff example](../tools/agent_cuff.py).
+The installed index includes `help("arrays")`, `help("runs")`,
+`help("garments")` and `help("errors")`. Use the fully qualified call name
+as a topic for its current signature. New numeric and editing calls are
+listed below.
+
+| Module | Public calls and conventions |
+| --- | --- |
+| `projects` | `create_fabric` takes existing fabric property names and units. |
+| `patterns` | `create_from_spec`, `create_many`, `export_spec` and `update_spec` use native sketches. Updating retains IDs and topology. `rename`, `set_label` and `set_granularity` take a name or reference. |
+| `patterns` | `divide`, `corner`, `offset` and `measure` use mm and mm². `fan` uses two material points and radians. `cut` takes a zero-based internal line. `merge` takes connected vertex indices. Detach generated geometry before invoking these tools. |
+| `sewings` | `create`, `create_many` and `replace_side` use directed span records. For live edits use a pattern name or reference and the path and edge IDs from `patterns.export_spec`. `reverse` accepts side 1 or 2. `measure` returns lengths in mm, B/A ratio and stitch count after synchronization. |
+| `garments` | `validate`, `import_spec`, `export_spec`, `load` and `save` support native v1. Read the report for omissions. |
+| `poses` | `save`, `names`, `restore` and `remove` operate on named poses in the working project. |
+| `data.geometry` | `read` returns curves and path length. `sample` accepts normalized arc fractions, including descending order. Path 0 is the outline and path 1 is the first internal line. |
+| `data.mesh` | `status`, `read`, `read_many`, `scene`, `rebuild`, `write`, `write_many` and `set_vertices_many`. See the guide for batch keys. |
+| `data.sewing` | `read`, `read_many` and `weld_map`. Owner order and offsets in the weld map are project-local. |
+| `data.constraints` | `read` and `set_weights` expose dense arrays or sparse updates with indices and weights in [0,1]. |
+| `data.mapping` | `build` returns a reusable correspondence and `apply` transfers a vertex field or pin mask. |
+| `data.simulation` | `register_collider`, `advance`, `read`, `sync` and `discard` use run-specific bindings. |
+| `sim.inspect` and `data.diagnostics.inspect` | The former returns a summary. The latter adds local and concatenated indices for inspection. |
+
+Use `capabilities()` to enumerate live signatures and installed backend fields,
+or `help("data.mesh.read")` for one operation. High-level calls keep JSON results.
+Only `data` returns owned NumPy arrays. `refs.describe` and `refs.resolve` expose
+instance-specific references and current indices. `patterns.set_pressure` takes
+pascals. `patterns.set_simulation_state` accepts SIMULATE, FROZEN, STIFFENED
+or EXCLUDED. Re-prepare the solver after changing participation or effective stiffness.
 
 | Call | Returns |
 | --- | --- |
@@ -82,7 +112,7 @@ pattern call. `projects.create()` does all of it, so this works from a blank fil
 ```python
 import bpy, importlib                          # see "Loading it" above
 qyapi = importlib.import_module(
-    next(k for k in bpy.context.preferences.addons if k.endswith(".Qianyi"))
+    next(k for k in bpy.context.preferences.addons.keys() if k.split(".")[-1] == "Qianyi")
     + ".qyapi")
 
 qyapi.projects.create("my project")               # identities, name and active index
@@ -546,7 +576,8 @@ step.
 * No entry point opens a menu, a popup or a file browser.
 * No entry point writes component code or turns a parameter into a UI control;
   that is the next change. `components.build()` is what to use meanwhile.
-* No m-to-n sewing: a seam joins one edge of one pattern to one edge of another.
+  * Each side belongs to one pattern. Use `sewings.add_span`, `sewings.move_span`
+    and `sewings.remove_span` for ordered runs on that pattern.
 * No measurement source: every parameter is a number the caller supplies.
 * No automatic arrangement: nothing puts a garment on a body or lines two panels
   up for a seam. Placing the panels is the caller's job - see Placement for the
@@ -569,7 +600,7 @@ parameters change:
 ```python
 import bpy, importlib                          # see "Loading it" above
 qyapi = importlib.import_module(
-    next(k for k in bpy.context.preferences.addons if k.endswith(".Qianyi"))
+    next(k for k in bpy.context.preferences.addons.keys() if k.split(".")[-1] == "Qianyi")
     + ".qyapi")
 
 qyapi.projects.create("collar demo")                  # a blank file is enough

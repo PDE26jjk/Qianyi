@@ -77,8 +77,12 @@ def material_pairs(project):
     if len(rows) != len(project.sewings):
         raise AssertionError("Missing seam payload")
     result = []
-    for seam, row in zip(project.sewings, rows):
+    for seam_index, (seam, row) in enumerate(zip(project.sewings, rows)):
         ids = row['stitches']
+        public = qyapi.data.sewing.read(seam_index, project=project.name)
+        np.testing.assert_array_equal(public["pairs"], ids)
+        assert public["a"]["owner"]["id"] == seam.side1.pattern.global_uuid
+        assert public["b"]["owner"]["id"] == seam.side2.pattern.global_uuid
         result.append((positions(seam.pattern1, ids[:, 0]), positions(seam.pattern2, ids[:, 1])))
     return result
 

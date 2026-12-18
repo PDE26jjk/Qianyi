@@ -18,6 +18,8 @@ Two ways to run, and they exclude each other:
 from __future__ import annotations
 
 import time
+import uuid
+import hashlib
 
 import bpy
 import numpy as np
@@ -56,6 +58,10 @@ class _Session:
         self.parameter_count = 0
         self.last_error = None
         self.prepared_summary = None
+        self.run_id = None
+        self.unsynced = False
+        self.targets = {}
+        self.binding = None
 
 
 _session = _Session()
@@ -97,6 +103,41 @@ def _bound_engine():
     return engine
 
 
+def _require_synced():
+    if _session.unsynced:
+        raise QyapiError("Deferred results are waiting", code="UNSYNCED_RESULTS",
+                         hint="Call data.simulation.sync(run_id) or discard(run_id) first.")
+
+
+def _input_key():
+    """Fingerprint ordered roles and material inputs without a GPU readback."""
+    records = []
+    for obj in participation_objects():  # Different mesh and material records per RNA object.
+        props = obj.qmyi_simulation_props
+        key = (obj.session_uid, obj.data.session_uid, len(obj.data.vertices), props.collision_layer)
+        if props.is_pattern_mesh:
+            p = props.pattern
+            f = p.fabric
+            key += (p.global_uuid, p.mesh_signature, p.mesh_pending, p.granularity,
+                    p.simulation_state, p.stiffness_scale if p.simulation_state == "STIFFENED" else 1.,
+                    p.pressure, p.grain_dir, p.collision_layer, f.weight, f.friction, f.thickness,
+                    tuple(f.stretch), tuple(f.bending))
+        else:
+            evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+            triangles = np.empty(len(evaluated.loop_triangles)*3, np.int32)
+            evaluated.loop_triangles.foreach_get("vertices", triangles)
+            key += (len(evaluated.vertices), hashlib.blake2b(triangles, digest_size=16).digest())
+        records.append(key)
+    return records
+
+
+def _check_run(run_id):
+    if (simulation_manager.running or not _session.prepared or run_id != _session.run_id
+            or _session.binding != _input_key()):
+        raise QyapiError("Simulation inputs or binding changed", code="STALE_RUN",
+                         hint="Prepare again before stepping.")
+
+
 def _apply_parameters(solver, values):
     """Hand the solver name and the parameter block to the engine."""
     import Qianyi_DP as qydp
@@ -129,6 +170,8 @@ def status():
     return {
         "mode": mode,
         "prepared": bool(_session.prepared),
+        "run_id": _session.run_id if _session.prepared else None,
+        "unsynced": _session.unsynced,
         "engine_bound": manager.simulator is not None,
         "live_running": live,
         "objects": len(manager.simulated_objects),
@@ -156,6 +199,7 @@ def prepare(solver=None, parameters=None, step_h=None):
     otherwise the scene's solver panel supplies them, and the summary says
     which one it was. ``step_h`` is seconds per engine substep.
     """
+    _require_synced()
     manager = simulation_manager
     if getattr(manager, "running", False):
         raise QyapiError("a live run is active",
@@ -186,11 +230,15 @@ def prepare(solver=None, parameters=None, step_h=None):
         raw = values.get("step_h")
         if raw is None and panel is not None:
             raw = getattr(panel, "step_h", None)
-        step_h = float(raw) if raw else DEFAULT_STEP_H
+        step_h = float(raw) if raw is not None else DEFAULT_STEP_H
     step_h = float(step_h)
-    if not step_h > 0.0:
+    if not np.isfinite(step_h) or not step_h > 0.0:
         raise QyapiError(f"step_h must be positive, got {step_h}")
 
+    # Keep the native subdivision limit aligned with the advertised step.
+    values["step_h"] = step_h
+    if not np.isfinite(tuple(values.values())).all():
+        raise QyapiError("Solver parameters must be finite", code="INVALID_REQUEST")
     engine = _apply_parameters(str(solver), values)
     # A new payload starts a new run, including when preparation fails
     # after rebinding the solver. Never report totals from the old run.
@@ -206,15 +254,36 @@ def prepare(solver=None, parameters=None, step_h=None):
                                parameters_source, step_h)
     _session.mode = MODE_PREPARED
     _session.prepared = True
+    _session.run_id = uuid.uuid4().hex
+    _session.binding = _input_key()
+    summary["run_id"] = _session.run_id
+    summary["participants"] = _participants(manager)
     _session.step_h = step_h
     _session.solver = str(solver)
     _session.solver_source = solver_source
     _session.parameters_source = parameters_source
     _session.parameter_count = len(values)
     _session.last_error = None
-    _session.prepared_summary = summary
+    from copy import deepcopy
+    _session.prepared_summary = deepcopy(summary)
     summary["undo_step"] = bool(_end_write(f"prepare simulation ({solver})"))
     return summary
+
+
+def _participants(manager):
+    from .refs import _ref
+    table = []
+    for i, item in enumerate(manager.simulated_objects):  # One bound object record.
+        obj = item["obj"]
+        pattern = obj.qmyi_simulation_props.pattern if not item["object_type"] else None
+        table.append({"index": i, "object": obj.name, "role": "cloth" if pattern else "collider",
+                      "owner": _ref(pattern.project, "pattern", pattern) if pattern else None,
+                      "mesh_signature": pattern.mesh_signature if pattern else hashlib.blake2b(
+                          item["triangles"],digest_size=16).hexdigest(),
+                      "vertex_offset": item["vertices_offset"], "vertex_count": len(item["vertices"]) // 3,
+                      "triangle_offset": item["faces_offset"], "triangle_count": len(item["triangles"]) // 3,
+                      "edge_offset": item["edges_offset"], "edge_count": len(item["edges"]) // 2})
+    return table
 
 
 def _payload_summary(manager, solver, values, solver_source, parameters_source, step_h):
@@ -294,11 +363,13 @@ def step(frames=1, dt=None):
         raise QyapiError(_session.last_error or "nothing is prepared",
                          ("call qyapi.sim.prepare() first",))
 
+    _require_synced()
+    _check_run(_session.run_id)
     frames = int(frames)
     if frames < 1:
         raise QyapiError(f"frames must be at least 1, got {frames}")
     step_h = float(dt) if dt is not None else float(_session.step_h or DEFAULT_STEP_H)
-    if not step_h > 0.0:
+    if not np.isfinite(step_h) or not step_h > 0.0:
         raise QyapiError(f"dt must be positive, got {step_h}")
 
     engine = _bound_engine()
@@ -346,6 +417,7 @@ def step(frames=1, dt=None):
 
 def start():
     """Start the timer-driven run a human watches in the viewport."""
+    _require_synced()
     manager = simulation_manager
     if _session.mode == MODE_STEPPING:
         raise QyapiError("a step is in flight",
@@ -453,7 +525,7 @@ def read(patterns=None):
             raise QyapiError(f"no participating pattern named {', '.join(missing)}",
                              ("qyapi.sim.read() lists every participating object",
                               "call qyapi.state() for the pattern names of the scene"))
-    return _plain({"objects": entries})
+    return _plain({"objects": entries, "source":"scene", "unsynced":_session.unsynced})
 
 
 def _plain(value):
@@ -524,6 +596,7 @@ def reset():
     idle, so the next run needs a ``prepare()`` - which is also what re-binds
     the engine, and therefore what makes the following run start from rest.
     """
+    _require_synced()
     refresh_all_uuids()
     cleared = 0
     for obj in participation_objects():  # loop: one shape-key write per object
@@ -548,3 +621,9 @@ def _end_write(message):
     from . import end_write
 
     return end_write(message)
+
+
+def inspect(project=None, *, adjacency="welded", intersections=True):
+    """Summarize scene geometry and intersections. Lengths in mm. Unavailable checks return None."""
+    from .data import diagnostics
+    return diagnostics.inspect(project, adjacency=adjacency, intersections=intersections)["summary"]

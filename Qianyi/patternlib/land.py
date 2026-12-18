@@ -20,6 +20,7 @@ class LandedEdge:
     points: tuple[Vec2, ...]      # straight: (p0, p1); bezier: (p0, c1, c2, p1)
     name: str = ""
     sewable: bool = True
+    source_index: int = -1
 
 
 @dataclass
@@ -66,6 +67,7 @@ def land_pattern(pattern: PatternSpec) -> LandedPattern:
                 points=frontend_edge.points,
                 name=edge.name if k == 0 else f"{edge.name}#{k}",
                 sewable=edge.sewable,
+                source_index=index,
             ))
             start = target
 

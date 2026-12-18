@@ -1,0 +1,160 @@
+"""Indexed geometric evidence on synchronized scene poses, independent of contact kernels."""
+import numpy as np
+import bpy
+from mathutils.bvhtree import BVHTree
+
+from . import mesh, sewing
+from .. import sim, _address as addr
+from ..errors import QyapiError
+
+
+def _tree(xyz, faces):
+    return BVHTree.FromPolygons(xyz.tolist(),faces.tolist(),all_triangles=True)
+
+
+def _surface(xyz, faces, representatives, welded):
+    """BVH hits use original coordinates. Only adjacency uses the virtual weld."""
+    tree = _tree(xyz,faces)
+    pairs = np.asarray(tree.overlap(tree),np.int32).reshape(-1,2)
+    pairs = pairs[pairs[:,0] < pairs[:,1]]
+    topology = representatives[faces] if welded else faces
+    a,b = topology[pairs[:,0]],topology[pairs[:,1]]
+    hits = pairs[~np.any(a[:,:,None] == b[:,None,:],axis=(1,2))]
+    return tree,hits
+
+
+def _closure(xyz, faces, representatives):
+    tri = representatives[faces]
+    edges = tri[:,[[0,1],[1,2],[2,0]]].reshape(-1,2)
+    _, inv, counts = np.unique(np.sort(edges,axis=1),axis=0,return_inverse=True,return_counts=True)
+    balance = np.bincount(inv.ravel(),weights=np.sign(edges[:,1]-edges[:,0]))
+    collapsed = int(np.count_nonzero(edges[:,0]==edges[:,1]))
+    closed = bool(len(tri) and not collapsed and np.all(counts >= 2))
+    oriented = bool(closed and not np.any(balance))
+    volume = None
+    if oriented:
+        a,b,c = (xyz.astype(np.float64)-xyz.mean(0))[tri].transpose(1,0,2)
+        volume = float(np.einsum("ij,ij->",a,np.cross(b,c))/6)
+    return {"closed":closed,"oriented":oriented,"boundary_edges":int(np.count_nonzero(counts==1)),
+            "nonmanifold_edges":int(np.count_nonzero(counts>2)), "collapsed_edges":collapsed,
+            "virtual_signed_volume_m3":volume}
+
+
+def _pin_drift(panel, xyz):
+    session = sim._session
+    if not session.prepared:
+        return None
+    for info in session.prepared_summary["participants"]:  # Match this bound cloth instance.
+        if info["owner"] != panel["owner"]:
+            continue
+        i = info["index"]
+        item = sim.simulation_manager.simulated_objects[i]
+        fixed = np.flatnonzero((item["fixed_vertices"] > .01) & (item["attached_vertices"] <= .01))
+        if not len(fixed):
+            return None
+        target = session.targets.get(i,item["vertices_sim"].reshape(-1,3))[fixed]
+        m = panel["matrix_world"]
+        goal = target @ m[:3,:3].T + m[:3,3]
+        return {"indices":fixed.astype(np.int32),"drift_mm":np.linalg.norm(xyz[fixed]-goal,axis=1)*1000}
+    return None
+
+
+def _owners(pairs, owners, names):
+    if not len(pairs):
+        return []
+    indices, counts = np.unique(np.sort(owners[pairs],axis=1),axis=0,return_counts=True)
+    order = np.argsort(-counts)
+    return [{"a":names[indices[i,0]],"b":names[indices[i,1]],"count":int(counts[i])}
+            for i in order[:10]]  # Format only the largest named pairs.
+
+
+def inspect(project=None, *, adjacency="welded", intersections=True):
+    """Inspect synchronized active cloth. Face indices follow panel offsets, lengths use mm."""
+    sim._require_synced()
+    if adjacency not in ("welded","mesh"):
+        raise QyapiError("Adjacency must be welded or mesh")
+    tree = addr.project_or_refuse(project)
+    weld = sewing.weld_map(tree.name,mode="active")
+    if not weld["owners"]:
+        raise QyapiError("No participating cloth",code="NO_CLOTH")
+    panels = mesh.read_many(weld["owners"],fields=["vertices","triangles","edges","matrix_world","material_xy"],
+                            space="WORLD",project=tree.name)
+    xyz = np.vstack([p["vertices"] for p in panels])
+    starts = weld["offsets"]
+    face_sizes = [len(p["triangles"]) for p in panels]
+    face_offsets = np.r_[0,np.cumsum(face_sizes)].astype(np.int32)
+    faces = np.vstack([p["triangles"] + start for p,start in zip(panels,starts)])
+    face_owners = np.repeat(np.arange(len(panels),dtype=np.int32),face_sizes)
+    names = [p["name"] for p in panels]
+    bad = np.flatnonzero(~np.isfinite(xyz).all(axis=1)).astype(np.int32)
+    bound = sim._session.prepared and sim._session.binding == sim._input_key()
+    summary = {"project":tree.name, "source":"scene", "frame":bpy.context.scene.frame_current,
+               "substeps":sim.status()["substeps"],"adjacency":adjacency,"panels":names,
+               "nonfinite":len(bad),"self_pairs":None,"collider_pairs":None,
+               "max_gap_mm":None,"max_fixed_drift_mm":None,"strain_p99":None,
+               "closure":None,"regions":[]}
+    details = {"summary":summary, "owners":weld["owners"],"face_offsets":face_offsets,
+               "vertex_offsets":starts,"nonfinite_indices":bad,"panels":[],"seams":[],
+               "self_pairs":None,"colliders":None}
+    if bad.size:
+        return details
+    by_id = {}
+    strains, gaps, drift = [], [], []
+    for p in panels:  # Variable topology per panel.
+        x, e, xy = p["vertices"],p["edges"],p["material_xy"]
+        by_id[p["owner"]["id"]] = x
+        a,b = e.T
+        rest = np.linalg.norm(xy[a]-xy[b],axis=1)
+        span = np.linalg.norm(x[a]-x[b],axis=1)*1000
+        valid = rest>0
+        strain = np.divide(span,rest,out=np.full_like(span,np.nan),where=valid)-1
+        strains.append(strain[valid])
+        pins = _pin_drift(p,x) if bound else None
+        if pins is not None:
+            drift.append(pins["drift_mm"].max())
+        details["panels"].append({"owner":p["owner"],"name":p["name"],"edges":e,"strain":strain,
+                                  "degenerate_edges":np.flatnonzero(~valid),"fixed":pins})
+    for row in sewing.read_many(tree.name,active=True):  # Ordered local indices per seam.
+        a,b = row["pairs"].T
+        x = by_id[row["a"]["owner"]["id"]][a]
+        y = by_id[row["b"]["owner"]["id"]][b]
+        gap = np.linalg.norm(x-y,axis=1)*1000
+        details["seams"].append({"ref":row["ref"],"pairs":row["pairs"],"gap_mm":gap})
+        if len(gap):
+            gaps.append(float(gap.max()))
+    strain = np.concatenate(strains)
+    summary.update(strain_p99=float(np.percentile(abs(strain),99)) if len(strain) else None,
+                   max_gap_mm=max(gaps,default=None),
+                   max_fixed_drift_mm=float(max(drift)) if drift else None,
+                   closure=_closure(xyz,faces,weld["representatives"]))
+    if intersections:
+        surf, hits = _surface(xyz,faces,weld["representatives"],adjacency=="welded")
+        details["self_pairs"] = hits
+        summary.update(self_pairs=len(hits),regions=_owners(hits,face_owners,names))
+        deps = bpy.context.evaluated_depsgraph_get()
+        colliders = []
+        for obj in bpy.data.objects:  # One BVH per evaluated collision mesh.
+            if obj.type!="MESH" or not obj.qmyi_simulation_props.participate_in_simulation:
+                continue
+            if obj.qmyi_simulation_props.is_pattern_mesh:
+                continue
+            ev = obj.evaluated_get(deps)
+            v = mesh._array(ev.data.vertices,"co",3,np.float32)
+            m = np.array(ev.matrix_world)
+            tri = mesh._array(ev.data.loop_triangles,"vertices",3,np.int32)
+            if bound:
+                for info in sim._session.prepared_summary["participants"]:  # Match the simulated view.
+                    if info["role"]=="collider" and info["object"]==obj.name:
+                        v = sim._session.targets.get(info["index"],v)
+                        break
+            if not len(tri):
+                continue
+            if not np.isfinite(v).all() or not np.isfinite(m).all():
+                raise QyapiError("Nonfinite collider coordinates", code="INVALID_ARRAY", entity=obj.name)
+            other = _tree(v @ m[:3,:3].T+m[:3,3],tri)
+            pairs = np.asarray(surf.overlap(other),np.int32).reshape(-1,2)
+            colliders.append({"name":obj.name,"pairs":pairs,
+                              "panels":face_owners[pairs[:,0]].copy()})
+        details["colliders"] = colliders
+        summary["collider_pairs"] = sum(len(c["pairs"]) for c in colliders)
+    return details

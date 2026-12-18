@@ -28,6 +28,7 @@ def get(name, project=None):
     return address.jsonify(entry)
 
 
+@address.authoring
 def create(component_id, params=None, name=None, project=None):
     """Add a generator for a component and build its patterns."""
     from . import components
@@ -52,6 +53,7 @@ def create(component_id, params=None, name=None, project=None):
     return address.jsonify(entry)
 
 
+@address.authoring
 def set_params(name, params, project=None):
     """Set several parameters and rebuild once, reporting what the rebuild did."""
     project = address.project_or_refuse(project)
@@ -88,6 +90,7 @@ def set_params(name, params, project=None):
     return address.jsonify(entry)
 
 
+@address.authoring
 def rebuild(name, project=None):
     """Rebuild a generator with the parameters it already has."""
     project = address.project_or_refuse(project)
@@ -109,6 +112,7 @@ def rebuild(name, project=None):
     return address.jsonify(entry)
 
 
+@address.authoring
 def detach(name, project=None):
     """Turn a generator's patterns into ordinary patterns and drop the generator."""
     project = address.project_or_refuse(project)
@@ -122,6 +126,7 @@ def detach(name, project=None):
                             "generators_left": len(project.generators)})
 
 
+@address.authoring
 def remove(name, project=None):
     """Remove a generator together with the patterns it owns."""
     project = address.project_or_refuse(project)

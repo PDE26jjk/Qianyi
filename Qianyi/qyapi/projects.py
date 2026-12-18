@@ -38,6 +38,7 @@ def active():
     return address.jsonify(_entry(project, active=True))
 
 
+@address.authoring
 def create(name=None, activate=True):
     """Make a project that every other call can use straight away."""
     address.refresh()
@@ -52,6 +53,7 @@ def create(name=None, activate=True):
     return address.jsonify(entry)
 
 
+@address.authoring
 def activate(name):
     """Make a project the one that calls without a name work on."""
     project = address.project_or_refuse(name)
@@ -60,6 +62,7 @@ def activate(name):
     return address.jsonify(_entry(project, active=True))
 
 
+@address.authoring
 def rename(name, new_name):
     """Rename a project; the old name stops resolving."""
     project = address.project_or_refuse(name)
@@ -75,6 +78,7 @@ def rename(name, new_name):
     return address.jsonify(_entry(project, active=address.active_project() is project))
 
 
+@address.authoring
 def remove(name):
     """Remove a project and report what went with it."""
     from ..utilities.node_tree import get_all_node_tree
@@ -122,6 +126,7 @@ def fabric(name, project=None):
     return address.jsonify(_fabric_entry(project, fabric))
 
 
+@address.authoring
 def set_fabric(name, weight=None, thickness=None, friction=None, stretch=None,
                bending=None, color=None, project=None):
     """Change a fabric's properties; the ones left out keep their value.
@@ -280,3 +285,31 @@ def _set_active(project):
     if not index:
         raise QyapiError("that project is not in this file any more")
     scene.qmyi.active_project_index = index[0]
+
+
+@address.authoring
+def create_fabric(name, project=None, **properties):
+    """Create a named fabric with set_fabric units, rejecting invalid definitions before mutation."""
+    from ..patternlib.garment import GarmentError, _validate_fabric
+    tree = address.project_or_refuse(project)
+    if "id" in properties or "source" in properties:
+        raise QyapiError("Use garment import for external identity fields")
+    if name in tree.fabrics:
+        raise QyapiError("Duplicate fabric name", code="NAME_CONFLICT", entity=name)
+    try:
+        _validate_fabric(name, dict(properties, name=name))
+    except GarmentError as exc:
+        raise QyapiError(str(exc),entity=exc.path) from exc
+    item = tree.fabrics.add()
+    try:
+        item.get_temp_data()
+        item.name = name
+        for key, value in properties.items():  # One RNA assignment per fabric attribute.
+            setattr(item,key,value)
+        tree.refresh_collection_uuid(tree.fabrics)
+    except Exception:
+        tree.fabrics.remove(len(tree.fabrics)-1)
+        tree.refresh_collection_uuid(tree.fabrics)
+        raise
+    address.write_done("create fabric")
+    return _fabric_entry(tree,item)

@@ -30,6 +30,7 @@ def _symmetric_write(pattern, action, make):
     return address.jsonify(entry)
 
 
+@address.authoring
 def symmetry(name, axis, side=None, project=None):
     """Enable X (top/bottom), Y (left/right), or turn symmetry OFF."""
     pattern = address.pattern_or_refuse(address.project_or_refuse(project), name)
@@ -86,6 +87,7 @@ def points(name, project=None):
     return address.jsonify({"pattern": pattern.name, "count": len(values), "points": values})
 
 
+@address.authoring
 def create(points, name=None, granularity_mm=None, fabric=None, allow_crossing=False,
            project=None):
     """Create a closed, counter-clockwise pattern from points in millimetres.
@@ -132,6 +134,7 @@ def create(points, name=None, granularity_mm=None, fabric=None, allow_crossing=F
     return address.jsonify(entry)
 
 
+@address.authoring
 def set_point(name, index, xy, allow_crossing=False, project=None):
     """Move one of the pattern's vertices, in millimetres."""
     project = address.project_or_refuse(project)
@@ -155,6 +158,7 @@ def set_point(name, index, xy, allow_crossing=False, project=None):
     return address.jsonify(_edit_result(pattern, "set_point", error))
 
 
+@address.authoring
 def add_point(name, edge, xy, allow_crossing=False, project=None):
     """Split one straight edge with a new vertex, in millimetres."""
     project = address.project_or_refuse(project)
@@ -176,9 +180,14 @@ def add_point(name, edge, xy, allow_crossing=False, project=None):
     _write_all(members, lambda member: _split_edge(member, edge_index, point))
     error = _finish(project, pattern, members, allow_crossing=allow_crossing)
     address.write_done(f"add a point to {pattern.name}")
-    return address.jsonify(_edit_result(pattern, "add_point", error))
+    from .refs import _ref
+    entry = _edit_result(pattern, "add_point", error)
+    entry["split"] = [_ref(project, "edge", pattern.edges[i], pattern)
+                      for i in (edge_index, edge_index + 1)]  # Two RNA edge records.
+    return address.jsonify(entry)
 
 
+@address.authoring
 def remove_point(name, index, allow_crossing=False, project=None):
     """Remove one vertex and merge the two edges that met there.
 
@@ -205,18 +214,23 @@ def remove_point(name, index, allow_crossing=False, project=None):
         address.check_outline(boundary, pattern.granularity, "merging those edges")
 
     removed = {pattern.edges[next_index].global_uuid}
+    from .refs import _ref
+    merged = {"removed": _ref(project, "edge", next_edge, pattern),
+              "retained": _ref(project, "edge", previous_edge, pattern)}
     members = _chain_members(pattern)
     _write_all(members, lambda member: _merge_vertex(member, index))
     error = _finish(project, pattern, members, allow_crossing=allow_crossing)
     dropped = project.drop_spans_on_edges(removed)
     address.write_done(f"remove a point of {pattern.name}")
     entry = _edit_result(pattern, "remove_point", error)
+    entry["merged"] = merged
     entry["dropped_sewings"] = 0
     entry["dropped_spans"] = len(dropped)
     entry["removed_spans"] = dropped
     return address.jsonify(entry)
 
 
+@address.authoring
 def set_handle(name, edge, which, xy=None, type=None, allow_crossing=False,
                project=None):
     """Set one handle of one edge: its position in millimetres and/or its type."""
@@ -268,6 +282,7 @@ def set_handle(name, edge, which, xy=None, type=None, allow_crossing=False,
     return address.jsonify(_edit_result(pattern, "set_handle", error))
 
 
+@address.authoring
 def add_spline_point(name, edge, xy, allow_crossing=False, project=None):
     """Add an interpolating control point to an edge, in millimetres."""
     project = address.project_or_refuse(project)
@@ -286,6 +301,7 @@ def add_spline_point(name, edge, xy, allow_crossing=False, project=None):
     return address.jsonify(_edit_result(pattern, "add_spline_point", error))
 
 
+@address.authoring
 def remove_spline_point(name, edge, index, allow_crossing=False, project=None):
     """Remove one interpolating control point from an edge."""
     project = address.project_or_refuse(project)
@@ -310,6 +326,7 @@ def remove_spline_point(name, edge, index, allow_crossing=False, project=None):
     return address.jsonify(_edit_result(pattern, "remove_spline_point", error))
 
 
+@address.authoring
 def add_internal_line(name, points, is_hole=False, closed=False, project=None):
     """Add an internal line (a cut) from a polyline inside the outline, in millimetres."""
     project = address.project_or_refuse(project)
@@ -352,6 +369,7 @@ def add_internal_line(name, points, is_hole=False, closed=False, project=None):
     return address.jsonify(entry)
 
 
+@address.authoring
 def remove_internal_line(name, index, project=None):
     """Remove one internal line and the control points it owned."""
     project = address.project_or_refuse(project)
@@ -375,6 +393,7 @@ def remove_internal_line(name, index, project=None):
     return address.jsonify(entry)
 
 
+@address.authoring
 def set_pressure(name, pressure_pa, project=None):
     """Set one panel's signed normal pressure for the next PDNewton run."""
     pattern = address.pattern_or_refuse(address.project_or_refuse(project), name)
@@ -389,6 +408,7 @@ def set_pressure(name, pressure_pa, project=None):
     return address.jsonify(_edit_result(pattern, "set_pressure"))
 
 
+@address.authoring
 def set_simulation_state(name, state, stiffness_scale=None, project=None):
     """Set simulate, excluded, frozen or stiffened state for one pattern."""
     project = address.project_or_refuse(project)
@@ -407,6 +427,7 @@ def set_simulation_state(name, state, stiffness_scale=None, project=None):
     return address.jsonify(_edit_result(pattern, "set_simulation_state"))
 
 
+@address.authoring
 def transform(name, anchor=None, rotation=None, grain_dir=None, collision_layer=None,
               mirror=None, project=None):
     """Place the pattern: anchor (millimetres), angles (radians), layer and mirror."""
@@ -434,6 +455,7 @@ def transform(name, anchor=None, rotation=None, grain_dir=None, collision_layer=
     return address.jsonify(_edit_result(pattern, "transform"))
 
 
+@address.authoring
 def copy(name, mirror=False, anchor=None, project=None):
     """Copy the pattern as an instance (or a mirror) at an anchor, in millimetres."""
     project = address.project_or_refuse(project)
@@ -448,6 +470,7 @@ def copy(name, mirror=False, anchor=None, project=None):
     return address.jsonify(entry)
 
 
+@address.authoring
 def remove(names, project=None):
     """Remove patterns and report what went with them."""
     project = address.project_or_refuse(project)
@@ -470,6 +493,7 @@ def remove(names, project=None):
                             "patterns_left": len(project.patterns)})
 
 
+@address.authoring
 def detach(name, project=None):
     """Give one pattern a Sketch of its own, leaving the other members together.
 
@@ -522,6 +546,7 @@ def fabrics(project=None):
                             "fabrics": [entry["name"] for entry in entries]})
 
 
+@address.authoring
 def assign_fabric(name, fabric, project=None):
     """Give a pattern a fabric by name."""
     project = address.project_or_refuse(project)
@@ -541,6 +566,7 @@ def _summary(pattern, position):
     entry = {
         "name": pattern.name,
         "index": position,
+        "ref": {"project_id": pattern.project.global_uuid, "kind": "pattern", "id": pattern.global_uuid},
         # The two layers: the Sketch a pattern reads its geometry from, and this
         # pattern's own derived state. A chain reports one Sketch and one entry
         # per member.
@@ -804,3 +830,264 @@ def _vertex_is_orphan(pattern, index):
         if index in (int(edge.vertex_index[0]), int(edge.vertex_index[1])):
             return False
     return True
+
+
+def _tool(pattern, project, action, apply):
+    from . import sim
+    tree = address.project_or_refuse(project)
+    p = address.pattern_or_refuse(tree, pattern)
+    if p.generator_uuid != -1:
+        raise QyapiError("Detach the generator before editing this pattern",entity=p.name)
+    if sim.status()["live_running"]:
+        raise QyapiError("Stop the live run first", code="RUN_ACTIVE")
+    try:
+        report = apply(p)
+    except (ValueError, IndexError, RuntimeError, TypeError) as exc:
+        raise QyapiError(str(exc), getattr(exc,"hints",()),code="GEOMETRY_REFUSED",entity=pattern) from exc
+    sim._discard_payload()
+    address.refresh()
+    address.write_done(action)
+    return address.jsonify(report)
+
+
+@address.authoring
+def divide(name, edges, *, parts=None, distance_mm=None, cuts=1, reverse=False, project=None):
+    """Divide outline edges by parts or distance in mm using the editor's seam remapping."""
+    from ..operators._2d_divide_edge import divide_edges
+    return _tool(name,project,"divide edges",lambda p: divide_edges(
+        p, [address.edge_or_refuse(p,e)[1] for e in edges], parts=parts,
+        distance=distance_mm, cuts=cuts, reverse=reverse))
+
+
+@address.authoring
+def corner(name, vertices, radius_mm, mode="ROUND", merge=False, project=None):
+    """Round, chamfer or hollow outline vertices with a radius in mm."""
+    from ..operators._2d_corner import corner_vertices, CORNER_MODES
+    if mode not in CORNER_MODES or not np.isfinite(radius_mm) or radius_mm <= 0:
+        raise QyapiError("Invalid corner mode or radius")
+    return _tool(name,project,"corner vertices",lambda p: corner_vertices(
+        p,[_vertex_index(p,i) for i in vertices],radius=radius_mm,mode=mode,merge=merge))
+
+
+@address.authoring
+def fan(name, pivot, target, angle_rad, project=None):
+    """Open a fan between material points in mm through a positive angle in radians."""
+    from ..operators._2d_fan import pivot_fan
+    if not np.isfinite(angle_rad):
+        raise QyapiError("Expected a finite angle in radians")
+    return _tool(name,project,"open fan",lambda p: pivot_fan(
+        p,address.clean_point(pivot,"pivot"),address.clean_point(target,"target"),angle=angle_rad))
+
+
+@address.authoring
+def cut(name, line, *, sew=False, project=None):
+    """Cut at the zero-based internal line index. Optionally sew the resulting edges."""
+    from ..operators._2d_cut_along_line import cut_pattern
+    def apply(p):
+        if not 0 <= line < len(p.internal_lines):
+            raise QyapiError("Unknown internal line")
+        result = cut_pattern(p,p.internal_lines[line],sew_along_cut=sew)
+        result["patterns"] = [_summary(panel,None)["ref"] for panel in result["patterns"]]
+        return result
+    return _tool(name,project,"cut along line",apply)
+
+
+@address.authoring
+def offset(name, edges, distance_mm, count=1, project=None):
+    """Create offset internal lines from consecutive outline edges at signed distances in mm."""
+    from ..operators._2d_offset_copies import offset_copies
+    from ..model.pattern_geometry import run_indices
+    def apply(p):
+        indices = run_indices(len(p.edges),[address.edge_or_refuse(p,e)[1] for e in edges])
+        return offset_copies(p,{"source":"outline","edges":[p.edges[i] for i in indices]},
+                             distance=distance_mm,count=count)
+    return _tool(name,project,"offset outline",apply)
+
+
+def measure(name, project=None):
+    """Return sampled outline area in mm² and perimeter and internal path lengths in mm."""
+    tree = address.project_or_refuse(project)
+    p = address.pattern_or_refuse(tree,name)
+    return {"area_mm2":float(abs(p.calc_area())), "perimeter_mm":sum(float(e.length) for e in p.edges),
+            "internal_mm":[sum(float(e.length) for e in line.edges) for line in p.internal_lines]}
+
+
+@address.authoring
+def merge(name, vertices, project=None):
+    """Merge consecutive selected vertex indices to their centre, preserving seam edits."""
+    from ..operators import _2d_merge_connected as tool
+    from ..model.pattern import boundary_self_intersection
+    def apply(p):
+        if p.sketch.symmetry_axis != "OFF":
+            raise QyapiError("Turn off symmetry before a manual merge")
+        selected = {_vertex_index(p, i) for i in vertices}
+        elements = [*p.vertices, *(cp for edges, _ in tool.chains_of(p)
+                                  for e in edges for cp in e.spline_points)]
+        old = [v.impacted for v in elements]
+        try:
+            for i,v in enumerate(elements):  # Temporary planner flags, no UI selection change.
+                v.impacted = i in selected and i < len(p.vertices)
+            plan = tool.merge_runs(p)
+        finally:
+            for v,flag in zip(elements,old):  # Restore the RNA planner flags on refusal too.
+                v.impacted = flag
+        if not plan["merges"] or boundary_self_intersection(tool.candidate_outline(p, plan))[0]:
+            raise QyapiError("Choose connected vertices that leave a valid outline")
+        chains = tool.chains_of(p)
+        lost = {int(chains[c][0][i].global_uuid) for c,i in plan["edge_removals"]}
+        gone = [*lost, *(uid for _,uid in plan["vertex_removals"])]
+        tree = p.project
+        tool.apply_merges(p,plan)
+        tool.refresh_ids(p)
+        p.sketch.geometry_written()
+        dropped = tree.drop_spans_on_edges(lost)
+        p.sketch.rebuild_meshes()
+        tree.forget_selected(gone)
+        tree.clear_edge_finder()
+        return {"removed_edges":sorted(lost), "removed_spans":dropped,
+                "retained_vertices":[r["keep_uuid"] for r in plan["merges"]]}
+    return _tool(name,project,"merge vertices",apply)
+
+
+@address.authoring
+def rename(name, new_name, project=None):
+    """Rename an instance without changing its reference or shared sketch."""
+    tree = address.project_or_refuse(project)
+    p = address.pattern_or_refuse(tree,name)
+    if not isinstance(new_name,str) or not new_name.strip() or any(
+            other != p and other.name == new_name for other in tree.patterns):
+        raise QyapiError("A unique pattern name is required", code="NAME_CONFLICT",entity=new_name)
+    p.name = new_name
+    address.write_done("rename pattern")
+    return _summary(p,None)
+
+
+@address.authoring
+def set_granularity(name, granularity_mm, project=None):
+    """Set sampling distance in mm, following the current mesh rebuild preference."""
+    if not np.isfinite(granularity_mm) or granularity_mm < .5:
+        raise QyapiError("Granularity must be at least 0.5 mm")
+    def apply(p):
+        p.granularity = float(granularity_mm)
+        return _summary(p,None)
+    return _tool(name,project,"change granularity",apply)
+
+
+@address.authoring
+def set_label(name, edge, label, project=None):
+    """Give an outline edge a nonempty unique semantic label."""
+    def apply(p):
+        e,_ = address.edge_or_refuse(p,edge)
+        if not isinstance(label,str) or not label.strip() or any(
+                x != e and x.name == label for x in p.edges):
+            raise QyapiError("A unique edge label is required", code="NAME_CONFLICT",entity=label)
+        e.name = label
+        return {"label":label}
+    return _tool(name,project,"label edge",apply)
+
+
+@address.authoring
+def create_from_spec(sketch, name=None, fabric=None, granularity_mm=20., project=None):
+    """Instantiate a native sketch with named paths in an existing project. Coordinates in mm."""
+    return create_many([dict(sketch=sketch, name=name or sketch["id"], fabric=fabric,
+                             granularity_mm=granularity_mm)], project)["patterns"][0]
+
+
+@address.authoring
+def create_many(records, project=None):
+    """Create independent named sketches as one checked batch. Each record names an existing fabric."""
+    from . import garments, sim
+    from ..patternlib.garment import UNITS
+    tree = address.project_or_refuse(project)
+    if sim.status()["live_running"]:
+        raise QyapiError("Stop the live run first", code="RUN_ACTIVE")
+    records = [dict(r) for r in records]  # Own input records during preflight.
+    staged, fabrics, names = [], {}, set(tree.patterns.keys())
+    for record in records:  # Check all definitions and names before allocating any panel.
+        sk = record.get("sketch")
+        if not isinstance(sk, dict) or not sk.get("id"):
+            raise QyapiError("Expected a sketch definition with an ID")
+        name = record.get("name") or sk["id"]
+        if name in names:
+            raise QyapiError("Duplicate pattern name",code="NAME_CONFLICT",entity=name)
+        names.add(name)
+        fabric = address.fabric_or_refuse(tree,record.get("fabric"))
+        fabrics[fabric.name] = fabric
+        item = dict(record,id=name,name=name,sketch=sk["id"],fabric=fabric.name)
+        garments.validate(dict(format="qianyi.garment", version=1, units=UNITS,
+                               sketches=[sk], patterns=[item], fabrics=[{"id":fabric.name}]))
+        if "matrix_world" in item:
+            raise QyapiError("Use mesh.write for placement or garments.import_spec for full imports")
+        staged.append((item, sk))
+    if not staged:
+        raise QyapiError("Empty pattern batch")
+    first = len(tree.patterns)
+    try:
+        for item,sk in staged:  # Each independent copy gets fresh local identities.
+            p = tree.add_pattern()
+            p.name = item["name"]
+            garments._draw(p,sk)
+            garments._set_panel(p,item,fabrics)
+            del p.sketch["qy_design_id"]
+            del p["qy_design_id"]
+            p.generate_mesh(force=True)
+            if not p.mesh_object or p.is_invalid:
+                raise ValueError(f"Mesh refused on {p.name}")
+    except Exception as exc:
+        tree.remove_patterns([*tree.patterns[first:]],expand_groups=False)
+        address.refresh()
+        raise QyapiError(str(exc),code="INVALID_GARMENT") from exc
+    sim._discard_payload()
+    address.write_done("create panel batch")
+    return {"patterns":[_summary(p,None) for p in tree.patterns[first:]]}
+
+
+def export_spec(name, project=None):
+    """Return the resolved panel and its full native sketch, including internal curves."""
+    from . import garments
+    tree = address.project_or_refuse(project)
+    p = address.pattern_or_refuse(tree,name)
+    idx = next(i for i,member in enumerate(tree.patterns) if p==member)
+    doc = garments.export_spec(tree.name)["document"]
+    panel = doc["patterns"][idx]
+    return {"pattern":panel, "sketch":next(s for s in doc["sketches"] if s["id"]==panel["sketch"])}
+
+
+@address.authoring
+def update_spec(name, sketch, project=None):
+    """Edit controls and labels in place with identical path topology and IDs. Units are mm."""
+    from . import garments
+    from ..patternlib.garment import UNITS
+    tree = address.project_or_refuse(project)
+    p = address.pattern_or_refuse(tree,name)
+    original = export_spec(name,tree.name)["sketch"]
+    garments.validate(dict(format="qianyi.garment",version=1,units=UNITS,sketches=[sketch],
+                           patterns=[dict(id="p",sketch=original["id"],fabric="f")],fabrics=[dict(id="f")]))
+    def layout(sk):
+        return [(r["id"],r.get("closed",r["id"]=="outline"),r.get("hole",False),
+                 [(e["id"],e["ends"]) for e in r["edges"]])
+                for r in [sk["outline"],*sk.get("internal_lines",[])]]  # Ordered path references.
+    if layout(original)!=layout(sketch) or sym.enabled(p):
+        raise QyapiError("Use topology or symmetry tools for structural edits",code="TOPOLOGY_CHANGE")
+    def write(data):
+        for (_,_,edges),row in zip(garments.refs._paths(p),[data["outline"],*data.get("internal_lines",[])]):
+            for edge,record in zip(edges,row["edges"]):  # Per-owner control write.
+                a,b=record["ends"]
+                edge.vertex0.co=row["vertices"][a]
+                edge.vertex1.co=row["vertices"][b]
+                garments._set_curve(edge,record)
+        p.sketch.geometry_written()
+        p.mark_geometry_changed()
+        p.ensure_sections()
+    def apply(panel):
+        try:
+            write(sketch)
+            if p.is_invalid or p.calc_area()<=0:
+                raise ValueError("Invalid edited geometry")
+            p.sketch.rebuild_meshes()
+        except Exception:
+            write(original)
+            p.sketch.rebuild_meshes()
+            raise
+        return _summary(panel,None)
+    return _tool(name,tree.name,"update sketch",apply)

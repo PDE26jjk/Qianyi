@@ -3,8 +3,8 @@
 Import this module from the registered add-on package::
 
     import bpy, importlib            # any session, viewport or -b
-    addon = next(key for key in bpy.context.preferences.addons
-                 if key.endswith(".Qianyi"))
+    addon = next(key for key in bpy.context.preferences.addons.keys()
+                 if key.split(".")[-1] == "Qianyi")
     qyapi = importlib.import_module(addon + ".qyapi")
     print(qyapi.help())              # the entry-point index
     print(qyapi.state())             # JSON-safe snapshot of the scene
@@ -24,7 +24,7 @@ Rules this surface follows
 --------------------------
 
 * Every entry point works with no viewport, no operator, no modal handler and
-  no menu, and returns plain JSON-safe data (no Blender object, no numpy array).
+  no menu. High-level calls return JSON-safe results. Only qyapi.data adds owned arrays.
 * Projects and patterns are addressed by name. A call resolves the names from
   the scene data when it starts, so it works after an undo, a redo or a file
   load, which all clear the add-on's in-memory identity map.
@@ -84,6 +84,7 @@ lists the objects and their fields.
 
 from __future__ import annotations
 
+import inspect
 import sys
 
 import bpy
@@ -96,6 +97,10 @@ from . import patterns
 from . import projects
 from . import sewings
 from . import sim
+from . import refs
+from . import data
+from . import garments
+from . import poses
 from .errors import QyapiError
 from .. import global_data
 from ..model.model_data import refresh_all_uuids
@@ -429,13 +434,45 @@ No entry point opens a menu, a popup or a file browser.
 No entry point writes component code or exposes a parameter as a UI control:
 that is the next change. components.build() is what to use meanwhile - it turns
 a parameter block into outlines without touching the scene.
-No m-to-n sewing: a seam joins one edge of one pattern to one edge of another.
+Each sewing side uses one pattern and can contain multiple ordered spans.
 No measurement source: every parameter is a number the caller supplies.
 No MCP protocol layer: this surface is plain Python, written for a client that
 already knows how to run a statement inside Blender.
 """
 
 _TOPIC_TEXT = {
+    "arrays": """Use data.mesh.status before reading. For pending grids or missing boundary
+walks, call data.mesh.rebuild() explicitly. Read fields by name: material_xy
+(mm), rest_vertices and vertices (LOCAL or WORLD m), edges, triangles,
+normals, boundary_indices, adjacency, uv and matrix_world. Results are owned
+copies. Write using data.mesh.write(snapshot, vertices=xyz) or write_many
+rows containing owner, mesh_signature, space and only the desired fields.
+Use refs.describe to distinguish instances sharing the same sketch.
+data.sewing.read returns local pairs with an owner on each side.
+data.mapping.build takes material XY in mm. Outside points default to rejection.
+""",
+    "runs": """sim.prepare returns a fresh run_id and ordered participants with offsets.
+sim.step eagerly updates Blender. data.simulation.advance(run_id, duration_s=...,
+defer=True) updates only the solver. Supply targets as participant rows plus local
+vertices in metres. Move the collider for attached vertices, the panel for
+fixed pins. data.simulation.read reads the solver, while sim.read reads Blender.
+Call data.simulation.sync(run_id) to write back or discard(run_id) to abandon.
+Use sim.inspect for a JSON summary after sync, data.diagnostics.inspect for indices.
+poses.save/restore preserve positions and transforms without solver history.
+""",
+    "errors": """Catch QyapiError and read as_dict(). UNSYNCED_RESULTS requires sync or discard.
+STALE_RUN requires preparation. MESH_PENDING requires a rebuild.
+MESH_SIGNATURE_MISMATCH requires new sample data or explicit material mapping.
+STALE_REFERENCE requires a fresh lookup. UNSUPPORTED_FEATURE is not a zero measurement.
+Check affected before retrying. A transaction groups undo and cannot roll back errors.
+""",
+    "garments": """Use garments.validate, import_spec and export_spec for resolved v1 designs.
+garments.load and save read or write only one named JSON document. Use
+patterns.export_spec for native sketch, path and edge IDs. Seam sides name
+one instance and ordered spans. Endpoints are [edge ID, normalized arc fraction].
+Use a new project for staging. Import creates editable geometry and reports
+omissions. Save the Blender file separately for poses, animation and painted data.
+""",
     "objects": _OBJECT_MODEL,
     "patterns": _PATTERNS,
     "placement": _PLACEMENT,
@@ -443,6 +480,48 @@ _TOPIC_TEXT = {
     "undo": _UNDO,
     "not-offered": _NOT_OFFERED,
 }
+
+
+def _inventory():
+    """Keep the hand-written units and examples but derive signatures from real calls."""
+    hints = {s.split("(")[0]: (purpose, args) for s, purpose, args in _ENTRY_POINTS}
+    modules = (projects, patterns, sewings, components, generators, sim, refs, garments, poses, *data.MODULES)
+    calls = {"help": help, "state": state, "transaction": transaction, "capabilities": capabilities}
+    for module in modules:  # Each Python namespace owns different functions.
+        prefix = module.__name__.removeprefix(__name__ + ".")
+        for name, fn in vars(module).items():  # Inspect actual callables, excluding imported helpers.
+            if (inspect.isfunction(fn) and fn.__module__ == module.__name__
+                    and not name.startswith("_") and not name.startswith("invalidate_")):
+                calls[f"{prefix}.{name}"] = fn
+    result = {}
+    for name, fn in calls.items():  # Build one metadata record per function.
+        doc = inspect.getdoc(fn) or name
+        purpose, arguments = hints.get(name, (doc.splitlines()[0], doc))
+        result[name] = {"signature": name + str(inspect.signature(fn)),
+                        "purpose": purpose, "arguments": arguments,
+                        "layer": "B" if name.startswith("data.") else "A"}
+    return result
+
+
+def capabilities(require=()):
+    """Describe calls and backend features. Require one field or a list of fields."""
+    try:
+        import Qianyi_DP as engine
+    except (ImportError, OSError):
+        engine = None
+    solver = getattr(engine, "simulator", None)
+    features = {"forces": callable(getattr(solver, "get_forces", None)),
+                "residuals": callable(getattr(solver, "get_residual_metrics", None)),
+                "collider_motion": callable(getattr(solver, "update_local_vertices", None)),
+                "contacts": False, "physical_closure": False}
+    for field in ([require] if isinstance(require, str) else require):  # Feature names are strings.
+        if not features.get(field):
+            raise QyapiError(f"Unavailable backend field: {field}", code="UNSUPPORTED_FEATURE",
+                             entity=field, hint="Check capabilities()['backend']['features'].")
+    return {"api_version": VERSION, "calls": _inventory(), "units": _UNITS,
+            "topics": sorted(_TOPIC_TEXT),
+            "backend": {"available": solver is not None, "version": getattr(engine, "__version__", None),
+                        "module": getattr(engine, "__file__", None), "features": features}}
 
 
 def help(topic=None):  # noqa: A001 - the name is the point: qyapi.help()
@@ -455,17 +534,21 @@ def help(topic=None):  # noqa: A001 - the name is the point: qyapi.help()
     """
     if topic is None:
         lines = ["qyapi - script surface of the Qianyi add-on", "",
-                 "Every call is JSON-safe and works with or without a viewport.", ""]
-        for name, purpose, arguments in _ENTRY_POINTS:
-            lines.append(f"  qyapi.{name}")
-            lines.append(f"      {purpose}")
-            lines.append(f"      arguments: {arguments}")
+                 "A returns JSON-safe results. B adds owned arrays. No viewport required.", ""]
+        for item in _inventory().values():  # Format each registered call for human readers.
+            lines.append(f"  qyapi.{item['signature']}")
+            lines.append(f"      {item['purpose']}")
+            lines.append(f"      arguments: {item['arguments']}")
         lines += ["", "topics: " + ", ".join(sorted(_TOPIC_TEXT)),
                   "  qyapi.help(\"<topic>\")"]
         return "\n".join(lines)
-    key = str(topic).strip().lower()
+    key = str(topic).strip().lower().removeprefix("qyapi.")
     if key in _TOPIC_TEXT:
         return _TOPIC_TEXT[key]
+    inventory = _inventory()
+    if key in inventory:
+        item = inventory[key]
+        return f"{item['signature']}\n{item['purpose']}\n{item['arguments']}"
     raise QyapiError(f"no help topic named {topic!r}",
                      (f"known topics: {', '.join(sorted(_TOPIC_TEXT))}",
                       "call qyapi.help() for the entry-point index"))

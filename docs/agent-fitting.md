@@ -1,0 +1,119 @@
+# Fitting a garment from a fresh session
+
+Follow [Loading it](agent-api.md#loading-it) to resolve the installed extension.
+Start with `qyapi.capabilities()` and `qyapi.state()`. Record the engine path,
+version and supported fields. Use `help("runs")` and `help("errors")` offline.
+
+## Reproducible example
+
+Run from the repository root with Blender 5.2 and a compatible CUDA engine on
+the interpreter path. Use a fresh output directory. This example resets only
+its new background session. It never opens a user input file.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python tools/agent_cuff.py -- --out build/cuff-demo
+```
+
+The [script](../tools/agent_cuff.py) creates four instances, two internal
+quilts and four side seams with different breaks. It wraps both layers on a
+cylinder and drives a moving collider. After saving and reopening it changes
+the height from 160 to 180 mm and fits again. Inspect `checks.json`,
+`first.blend`, `revised.blend` and `revised.json`. Each fit samples the
+initial and final state of one 24 fps interval, with a 0.8 ms solver limit.
+These checks do not certify every intermediate substep or longer animations.
+
+## Author and place
+
+1. Use a [native design](garment-v1.md) or create individual patterns.
+   Document IDs are local. Keep the ID map from import. Use `refs.describe`
+   for live owners and `refs.resolve` after changes. Re-read split and
+   removed edge reports before reusing a path.
+2. Read `data.mesh.status`. After reopening or editing, explicitly call
+   `data.mesh.rebuild()` when a mesh is pending or the boundary walk is
+   unavailable. It processes the chosen project. Read operations never rebuild.
+3. Ask for only the arrays needed. Geometry uses float32, local indices int32
+   and matrices float64. Material XY is in millimetres. Local and world XYZ
+   use metres. UV is independent of geometry. Adjacency is a pair of offset
+   and neighbour arrays. No public operation exposes a borrowed GPU buffer.
+
+```python
+import numpy as np
+panel = qyapi.data.mesh.read("OF", fields=["material_xy", "vertices"], space="WORLD")
+xyz = panel["vertices"].copy()
+xyz[:, 2] += 0.005
+qyapi.data.mesh.write(panel, vertices=xyz)
+```
+
+For batches give `write_many` a list of rows containing `owner`,
+`mesh_signature`, `space` and just the fields being changed. Writable fields
+are `vertices`, `matrix_world`, `uv`, `fixed` and `attached`. A matrix includes
+reflection already. Keep untouched snapshots for remapping. A copy with the
+same vertex count can still have a different order.
+
+For example, after changing the particle distance, build
+`plan = qyapi.data.mapping.build(old, new["material_xy"])` with the original
+material XY and triangle arrays. Inspect `valid` and `distance_mm`. Outside
+samples fail on apply by default. Explicitly request `outside="project"` to use
+the nearest boundary. Use `apply(plan, old, old["vertices"])` and reuse the plan
+for UVs. Use `pins=True` for isolated constraints. Write against the new snapshot.
+
+## Simulate, diagnose and recover
+
+Save a placement with `poses.save` before starting. Restore validates all panel
+signatures. It restarts from geometry, without a velocity or solver checkpoint.
+Save a separate Blender project copy before irreversible topology changes.
+`transaction` groups undo steps only. Background sessions have no undo stack.
+
+```python
+run = qyapi.sim.prepare(step_h=0.0024)
+token = run["run_id"]
+dyn = qyapi.data.simulation
+report = dyn.advance(token, duration_s=1/24, defer=True, sample_every=6)
+positions = dyn.read(token)["vertices"]
+dyn.sync(token)
+print(qyapi.sim.inspect())
+```
+
+The run covers all active Blender participants. `participants` includes roles,
+owner references, counts and offsets into concatenated solver data. For motion,
+copy a participant row and add `vertices` in the original local vertex order
+(metres). Pass rows as `targets`. Supply the complete array even for fixed pins.
+Move the collider to drive attached pins. Target arrays affect the solver only.
+For a persistent rig, animate the Blender object separately.
+
+Use `substeps` or `duration_s` with `max_steps`. The system refuses an excessive
+budget before advancing. `sim.step` remains eager. During deferred work the scene
+is stale. Call `sync` or `discard` before authoring, saving, switching modes,
+undo or loading a file. Direct Blender edits can invalidate a run. A stale run
+cannot be synced. Save a known good pose and prepare again.
+
+Call `sim.inspect` for a project summary and `data.diagnostics.inspect` for
+indexed evidence. Strain is relative edge extension. Gaps and fixed drift
+use mm. Attached constraints take precedence over fixed pins. Virtual welds
+describe intended adjacency, independent of physical closure. Intersection
+indices refer to the original triangles. Volume uses oriented virtual faces
+in m³ and is absent on open meshes. Check nonmanifold counts too. Null means
+unmeasured. An unsupported force, contact or closure field must never be
+interpreted as a measured zero.
+
+## Verification scope
+
+The reference run used Blender 5.2.2 and the local extension build identified
+in [the revision check](garment-v1.md). The headless example and the separate
+interactive undo probe use the source checkout. Distribution installation and
+other GPU builds are separate checks. The cuff was sensitive to initial spacing,
+orientation and integration step. The recorded settings are specific to this
+fixture and do not establish general collision robustness.
+
+For regression work, run `tools/probe_agent_garment.py` and
+`tools/probe_agent_api.py` in separate background factory-startup processes.
+Run `tools/check_sewing_pairs.py -- --sweep` for the additional 700 grids.
+Run `tools/probe_garment_undo.py` only in a disposable foreground-capable
+factory-startup process because it closes its own window. Check for
+`one undo restored baseline`. The ordinary editor geometry functions are
+shared with the public calls. The checks cover scripted equivalence and undo,
+not every modal mouse gesture.
+
+For errors inspect `QyapiError.as_dict()` and follow `hint`. Re-resolve stale
+owners before retrying. When rebuilding changes sampling, remap from a saved
+snapshot instead of applying old arrays to new indices.

@@ -90,7 +90,7 @@ class NODE_OT_pattern_copy_instance(Operator2DBase, StateOperator):
             # and this operator produce the same pattern.
             new_pat = src.copy_pattern(as_instance=True, mirror=self.mirror,
                                        anchor=new_anchor)
-            console.info(f"{src.name} -> {new_pat.name}")
+            console.debug(f"{src.name} -> {new_pat.name}")
 
         self.return_state = ReturnState.FINISHED
 

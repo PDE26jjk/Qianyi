@@ -267,6 +267,23 @@ blender -b --factory-startup --python-exit-code 1 --python tools/check_sewing_pa
   python Qianyi/patternlib/tests/run_tests.py
   ```
 
+- The pattern editor's render core, with no Blender and no engine:
+
+  ```bash
+  python -m unittest tools.test_render_core
+  ```
+
+- Environment switches for a session - the renderer path, the status-bar frame
+  time and the console level:
+  [docs/environment-switches.md](../docs/environment-switches.md).
+
+- What has to pass before a release:
+  [docs/release-checks.md](../docs/release-checks.md).
+
+- Translations: the table in `Qianyi/m17n.py` follows the format of MMD Tools'
+  `m17n.py`; `python tools/extract_ui_strings.py --write` regenerates it and
+  `--missing` lists the strings that have no translation yet.
+
 - The design work is tracked with OpenSpec:
 
   ```bash

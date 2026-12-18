@@ -62,7 +62,10 @@ frontend expensive to build.
   Blender.
 - A future native C++ backend is optional and must consume and return the same
   neutral snapshot and plan data. No QYDP change is required for this change.
-- No protected model or simulation files are required.
+- `Qianyi/model/sewing.py` is a protected model file, and it did change: a
+  seam carries a monotonic `render_revision`, and `update()` returns the two
+  side polylines it built. `model_data.py` and `global_data.py` gained the
+  parent-place table and the identity checks the editor's redraw reads.
 - Verification covers both the pure builder and the Blender adapter on
   `Polar_Patterns.blend`, `Tideglass_Qianyi.blend`, and synthetic overlap and
   topology fixtures.

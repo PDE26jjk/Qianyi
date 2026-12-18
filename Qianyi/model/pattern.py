@@ -316,7 +316,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         ccw = True
         if self.calc_area() < 0:
             ccw = False
-            console.warning("not ccw")
+            console.debug("not ccw")
             for edge in self.edges:
                 edge.reverse()
             count = len(self.edges)
@@ -325,7 +325,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
             # Reordering an RNA collection invalidates the old index-to-wrapper mapping.
             self.refresh_collection_uuid(self.edges)
         else:
-            console.success("ccw")
+            console.debug("ccw")
 
         self.mark_geometry_changed()
         return ccw
@@ -1023,7 +1023,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
             points = np.asarray(self.sample_points[(None, index)], dtype=np.float32)[:-1]
             if points.shape[0] < 1:
                 edge = self.edges[index]
-                console.warning(edge.vertex0.co, edge.handle1_type,
+                console.debug(edge.vertex0.co, edge.handle1_type,
                                 edge.vertex1.co, edge.handle2_type)
                 raise Exception("points.shape[0] < 1")
             edge_points.append(points)

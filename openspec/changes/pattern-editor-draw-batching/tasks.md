@@ -35,13 +35,17 @@
 - [x] 3.1 Implement the Blender source adapter that converts the existing model
   into a neutral snapshot, and verify no Blender object or RNA path appears in
   the resulting plan.
-- [ ] 3.2 Track document, pattern geometry, topology, transform, selection,
+- [x] 3.2 Track document, pattern geometry, topology, transform, selection,
   display, mode, sub-mode and sewing revisions, and verify each change rebuilds
   only the affected slices. Transform-only drags use a static plan plus a
   dynamic moved-pattern plan, with ID publication deferred until stable.
-- [ ] 3.3 Verify pan and zoom reuse the plan, while file load, undo, addon reload,
+  Verified by the maintainer on 2026-12-18: the transform split, and the
+  release of the deferred ID pass on cancel, tool switch and focus loss.
+- [x] 3.3 Verify pan and zoom reuse the plan, while file load, undo, addon reload,
   node-tree changes and region changes invalidate document or GPU caches as
   appropriate.
+  Verified by the maintainer on 2026-12-18, including two node-editor areas
+  open on one project.
 - [ ] 3.4 Measure plan-build time, CPU memory and peak GPU memory on a dense
   synthetic fixture and record the result before adding further layers.
 
@@ -56,9 +60,10 @@
 - [x] 4.3 Integrate the visible grouped layers into `TempDrawManager` while
   retaining mesh fill, silhouette and dynamic overlay paths, and verify Pattern,
   Edge and Sewing mode screenshots on both reference scenes.
-- [ ] 4.4 Integrate the ID layers per mode and sub-mode, and verify a click,
+- [x] 4.4 Integrate the ID layers per mode and sub-mode, and verify a click,
   hover and box selection resolve the same logical entry as the plan after
   pan, zoom and region resize.
+  Verified by the maintainer on 2026-12-18, in every mode and sub-mode.
 
 ## 5. Frontend boundary and migration
 
@@ -77,12 +82,14 @@
 - [x] 6.1 Compare the new and old paths on non-overlapping geometry for visible
   colors, line topology and logical picks. Verify overlapping geometry follows
   the documented new layer priority instead of requiring legacy order.
-- [ ] 6.2 Run interaction regressions for single click, box selection, hover,
+- [x] 6.2 Run interaction regressions for single click, box selection, hover,
   vertex drag, control-handle drag, sewing-side pick, sewing-end pick and
   `ADD_SEWING1` on synthetic and reference scenes.
-- [ ] 6.3 Run lifecycle regressions after undo, redo, file load, addon reload,
+  Verified by the maintainer on 2026-12-18, with a real mouse.
+- [x] 6.3 Run lifecycle regressions after undo, redo, file load, addon reload,
   mode switches, view changes and area resize. Verify no stale ID image or
   logical pick table remains.
+  Verified by the maintainer on 2026-12-18.
 - [x] 6.4 Measure snapshot extraction, plan construction, GPU upload, visible
   draw and ID draw separately in Pattern, Edge and Sewing modes on both
   reference scenes. Record the result against the 56 ms baseline.
@@ -92,4 +99,4 @@
   backend is required. Keep the optional backend contract documented for a
   future profile that proves otherwise.
 - [ ] 6.7 Keep the old path available through one user session, then remove it
-  only after the automated probes and manual interaction checks pass.\n\n\n\n\n
+  only after the automated probes and manual interaction checks pass.

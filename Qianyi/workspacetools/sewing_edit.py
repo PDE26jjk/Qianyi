@@ -42,7 +42,7 @@ class NODE_T_qmyi_sewing_edit(WorkSpaceTool):
         if not project:
             return
         if ensure_edit_mode(context, "SEWING", SUBMODE):
-            console.info('edit_mode = SEWING / EDIT_SEWING')
+            console.debug('edit_mode = SEWING / EDIT_SEWING')
         manager = global_data.temp_draw_manager
         region = context.region
         if manager is None or region is None:

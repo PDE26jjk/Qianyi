@@ -101,7 +101,7 @@ class StateOperator:
     def invoke(self, context, event):
         global all_done
         if not all_done:
-            console.warning("invoke:", "task is not yet completed")
+            console.info("invoke:", "task is not yet completed")
             return {"CANCELLED"}
         self._init()
         self.setup_state_machine(context)

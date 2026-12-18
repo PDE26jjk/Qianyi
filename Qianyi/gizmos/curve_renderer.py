@@ -39,7 +39,7 @@ class CurveRenderer(BaseRenderer):
 
     def update_batch(self):
         if not self.edge or not hasattr(self.edge, 'render_points'):
-            console.warning("???????????????????")
+            console.debug(f"edge {self.edge_uuid} has no render points")
             return
         edge = self.edge
         render_points = edge.render_points

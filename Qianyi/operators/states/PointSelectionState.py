@@ -52,7 +52,7 @@ class ClickState(IState):
     def handle_event(self, context, event, operator):
         self.event = event
         if event.type == 'MOUSEMOVE' and self.redraw:
-            console.warning("tag_redraw")
+            console.debug("tag_redraw")
             context.area.tag_redraw()
         elif event.type == 'LEFTMOUSE' and event.value == self.success_operator:
             self.point_position = (event.mouse_region_x, event.mouse_region_y)

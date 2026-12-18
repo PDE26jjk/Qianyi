@@ -133,7 +133,7 @@ class NODE_OT_qmyi_import(Operator, ImportHelper):
 
     def invoke(self, context, event):
         exts = get_extensions()
-        console.info("exts", exts)
+        console.debug("exts", exts)
         self.filename_ext = ";".join(exts) + ";"
         self.filter_glob = ";".join(f"*{e}" for e in exts)
         return ImportHelper.invoke(self, context, event)

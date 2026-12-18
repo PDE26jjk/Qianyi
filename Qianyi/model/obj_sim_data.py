@@ -115,10 +115,10 @@ class ObjectSimulationProperties(PropertyGroup):
             return
         if self.is_pattern_mesh:
             if self.pattern.mesh_object != obj:
-                console_print(f"ERROR:{obj.name} != self.pattern.mesh_object ({self.pattern.mesh_object.name})")
+                console.error(f"{obj.name} != self.pattern.mesh_object ({self.pattern.mesh_object.name})")
                 self.pattern_uuid = -1
                 import traceback
-                console_print(''.join(traceback.format_stack(limit=10)))
+                console.error(''.join(traceback.format_stack(limit=10)))
                 return
         self._ensure_shape_key()
         self._ensure_vertex_group()

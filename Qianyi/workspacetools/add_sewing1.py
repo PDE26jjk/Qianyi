@@ -42,6 +42,6 @@ class NODE_T_qmyi_add_sewing1(WorkSpaceTool):
             return
         # Picking the tool puts the editor into the mode this tool works in.
         if ensure_edit_mode(context, "SEWING", "ADD_SEWING1"):
-            console.info('edit_mode = SEWING / ADD_SEWING1')
+            console.debug('edit_mode = SEWING / ADD_SEWING1')
             project.selected_sewing_edge1 = None
             context.area.tag_redraw()

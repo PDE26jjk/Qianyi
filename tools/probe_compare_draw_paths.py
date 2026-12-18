@@ -1,4 +1,13 @@
-"""Compare legacy and batched editor redraws in the same Blender session."""
+"""Compare legacy and batched editor redraws in the same Blender session.
+
+Usage:
+    blender.exe --factory-startup -p 20 20 1860 1080 \
+        --python tools/probe_compare_draw_paths.py -- \
+        --scene path/to/scene.blend --out path/to/output
+
+One session, both paths: the redraw times, a screenshot of each, and whether
+the two logical pick tables hold the same entries.
+"""
 
 from __future__ import annotations
 

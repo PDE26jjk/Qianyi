@@ -24,5 +24,5 @@ class NODE_T_qmyi_select(WorkSpaceTool):
     def draw_cursor(context, tool, xy):
         if context.scene.qmyi.edit_sub_mode != "EDGE_VERTEX":
             context.scene.qmyi.edit_sub_mode = "EDGE_VERTEX"
-            console.info('edit_sub_mode = EDGE_VERTEX')
+            console.debug('edit_sub_mode = EDGE_VERTEX')
             context.area.tag_redraw()

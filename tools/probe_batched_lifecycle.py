@@ -1,4 +1,14 @@
-"""Verify document and GPU plan caches reset across clear and file load."""
+"""Verify document and GPU plan caches reset across clear and file load.
+
+Usage:
+    blender.exe --factory-startup -p 20 20 1860 1080 \
+        --python tools/probe_batched_lifecycle.py -- \
+        --scene path/to/scene.blend --out path/to/output
+
+The editor keeps the plan it drew last, so a reset that left one behind would
+draw a replaced document from the plan of the one before it. The frames come
+from the window's own redraw.
+"""
 
 from __future__ import annotations
 

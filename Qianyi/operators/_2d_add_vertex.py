@@ -110,7 +110,7 @@ class NODE_OT_add_vertex(Operator2DBase):
                 split_point, left_curve, right_curve = split_bezier(q, t)
                 p0, m0, m3, m5 = left_curve
                 m5, m4, m2, p3 = right_curve
-                console.info(f"nearst_point:{add_point_pos}, split_point: {split_point},")
+                console.debug(f"nearst_point:{add_point_pos}, split_point: {split_point},")
                 handle_a, handle_b, handle_c, handle_d = TempPoint(m0), TempPoint(m3), TempPoint(m4), TempPoint(m2)
         else:
             handle_a_co, handle_d_co = get_handles_after_split(old_t, q, h1, h2, t)
@@ -129,7 +129,7 @@ class NODE_OT_add_vertex(Operator2DBase):
         mc2.vertex0 = temp_point
         mc2.handle1 = handle_c
         mc2.handle2 = handle_d
-        console.info("insert_at_final",insert_at_final)
+        console.debug("insert_at_final",insert_at_final)
         if not is_bz:
             mc2.spline_points = mc1.spline_points[insert_at_final:]
             mc1.spline_points = mc1.spline_points[:insert_at_final]
@@ -149,7 +149,7 @@ class NODE_OT_add_vertex(Operator2DBase):
 
         draw_manager.clear()
         spline_points_size = len(edge.spline_points)
-        console.info("old edge:", edge.vertex0.co, edge.vertex1.co, [p.co for p in edge.spline_points])
+        console.debug("old edge:", edge.vertex0.co, edge.vertex1.co, [p.co for p in edge.spline_points])
         # One Sketch per instance chain: the split is written once. This pattern
         # meshes from it now; the other readers of the Sketch were marked by the
         # write and rebuild when a consumer asks them for a mesh.

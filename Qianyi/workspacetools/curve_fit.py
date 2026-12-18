@@ -37,4 +37,4 @@ class NODE_T_qmyi_curve_fit(WorkSpaceTool):
         if not get_active_node_tree(context):
             return
         if ensure_edit_mode(context, "EDGE", "EDGE_VERTEX"):
-            console.info('edit_mode = EDGE / EDGE_VERTEX')
+            console.debug('edit_mode = EDGE / EDGE_VERTEX')

@@ -57,6 +57,18 @@ def session_offscreen(width: int, height: int):
     return offscreen
 
 
+def _publish_frame_time(seconds: float) -> None:
+    """Show the editor's own draw time in the status bar when asked to.
+
+    The number is the maintainer's, not a user's: it is written on every
+    redraw, so it stays off until QYI_PERF_STATUS (or global_data.perf_status)
+    asks for it.
+    """
+    if not global_data.perf_status:
+        return
+    bpy.context.workspace.status_text_set(f"total time: {seconds * 1000:.2f} ms")
+
+
 def handles_visible(edge) -> bool:
     """Whether an edge's handles are drawn - and so also pickable.
 
@@ -962,7 +974,7 @@ class TempDrawManager:
                     shader.uniform_float("color", (1, 1, 1, 1))
                     render_points = []
                     if obj.render_points is None:
-                        console.warning("hover edge has no render points: ", obj)
+                        console.debug("hover edge has no render points: ", obj)
                         return
                     # raise Exception(obj.get_temp_data(), global_data.temp_data)
                     render_points.extend(obj.render_points)
@@ -1186,8 +1198,7 @@ class TempDrawManager:
             self.last_edit_mode = qmyi.edit_mode
             self.draw_hover(qmyi)
             self.draw_id(context)
-            total_time = time.time() - draw_start_time
-            bpy.context.workspace.status_text_set(f"total time: {total_time * 1000}")
+            _publish_frame_time(time.time() - draw_start_time)
             return
         # console.info("-------------------")
         # for p in project.patterns:
@@ -1419,9 +1430,7 @@ class TempDrawManager:
 
         # self.draw_offscreen_thumbnail(self.id_texture, region)
         # console.info(f"thumbnail: {(time.time() - start_time) * 1000}")
-        start_time = time.time()
-        total_time = start_time - draw_start_time
-        bpy.context.workspace.status_text_set(f"total time: {total_time * 1000}")
+        _publish_frame_time(time.time() - draw_start_time)
 
     def __del__(self):
         # Only the reference goes: the offscreen belongs to the session (see

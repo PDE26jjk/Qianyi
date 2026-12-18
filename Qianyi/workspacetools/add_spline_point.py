@@ -37,7 +37,7 @@ class NODE_T_qmyi_add_spline_point(WorkSpaceTool):
             return
         # Picking the tool puts the editor into the mode this tool works in.
         if ensure_edit_mode(context, "EDGE", "ADD_SPLINE_POINT"):
-            console.info('edit_mode = EDGE / ADD_SPLINE_POINT')
+            console.debug('edit_mode = EDGE / ADD_SPLINE_POINT')
         # The finder is what the tool reads and what the preview point is drawn
         # from, so it is kept current on every frame rather than when the mode
         # changes: an undo, a reload or another tool's edit leaves the snapshot

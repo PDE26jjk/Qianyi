@@ -1,4 +1,14 @@
-"""Exercise a real screen-coordinate pick against the batched ID pass."""
+"""Exercise a real screen-coordinate pick against the batched ID pass.
+
+Usage:
+    blender.exe --factory-startup -p 20 20 1860 1080 \
+        --python tools/probe_batched_pick.py -- \
+        --scene path/to/scene.blend --out path/to/output
+
+The pick is read from the ID pass the window's last draw made, at a screen
+position computed from the plan: a vertex, a box selection, the pattern field
+in every display mode, a seam side and a seam end.
+"""
 
 from __future__ import annotations
 

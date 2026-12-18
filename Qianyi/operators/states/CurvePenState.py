@@ -39,7 +39,7 @@ class CurvePenState(IState):
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
             self.lmb_pressed = True
             if self.circle:
-                console.info("end click")
+                console.debug("end click")
                 return StateResultType.SUCCESS
             if len(self.moving_curves) == 0:
                 mc = MovingCurve()
@@ -51,9 +51,9 @@ class CurvePenState(IState):
                     mc = MovingCurve()
                     mc.vertex0.co = mc.vertex1.co = pos[:]
                     self.moving_curves.append(mc)
-                    console.info("new mc")
+                    console.debug("new mc")
                 else:
-                    console.info("end click")
+                    console.debug("end click")
                     if len(self.moving_curves) >= 2:
                         del self.moving_curves[-1]
                         return StateResultType.SUCCESS

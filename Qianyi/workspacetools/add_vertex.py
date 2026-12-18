@@ -38,7 +38,7 @@ class NODE_T_qmyi_add_vertex(WorkSpaceTool):
         # Picking the tool puts the editor into the mode this tool works in, so
         # there is no "the tool does nothing until you change the mode" step.
         if ensure_edit_mode(context, "EDGE", "ADD_VERTEX"):
-            console.info('edit_mode = EDGE / ADD_VERTEX')
+            console.debug('edit_mode = EDGE / ADD_VERTEX')
         # The finder is what the tool reads and what the preview point is drawn
         # from, so it is kept current on every frame rather than when the mode
         # changes: an undo, a reload or another tool's edit leaves the snapshot

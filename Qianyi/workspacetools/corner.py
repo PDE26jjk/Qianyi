@@ -44,7 +44,7 @@ class NODE_T_qmyi_corner(WorkSpaceTool):
         # Picking the tool puts the editor into the mode this tool works in, so
         # there is no "the tool does nothing until you change the mode" step.
         if ensure_edit_mode(context, "EDGE", "EDGE_VERTEX"):
-            console.info('edit_mode = EDGE / EDGE_VERTEX')
+            console.debug('edit_mode = EDGE / EDGE_VERTEX')
         manager = global_data.temp_draw_manager
         region = context.region
         if manager is None or region is None:

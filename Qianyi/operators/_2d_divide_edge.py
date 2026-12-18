@@ -213,13 +213,13 @@ def print_sewings(project, label) -> None:
     A division re-points seam sides and sets the signal that says a seam has to
     be linked again; this is what both of those look like before and after.
     """
-    console.info(f"[divide] --- {label}: {len(project.sewings)} seam(s), "
+    console.debug(f"[divide] --- {label}: {len(project.sewings)} seam(s), "
                  f"{len(project.patterns)} pattern(s)")
     for index in range(len(project.sewings)):  # loop: one seam per line
-        console.info(f"[divide]     {describe_sewing(project, index)}")
+        console.debug(f"[divide]     {describe_sewing(project, index)}")
     flags = ", ".join(f"{pattern.name}={pattern.need_sewing_update}"
                       for pattern in project.patterns)  # loop: one pattern per flag
-    console.info(f"[divide]     need_sewing_update: {flags}")
+    console.debug(f"[divide]     need_sewing_update: {flags}")
 
 
 def select_pieces(project, report) -> int:

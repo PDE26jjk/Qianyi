@@ -1,3 +1,4 @@
+import os
 import traceback
 
 from .utilities.console import Console, console
@@ -25,6 +26,12 @@ renderer_cache = {}
 # A caller that only needs data sets this to False; every renderer construction
 # and batch update on the data path is guarded by it.
 renderers_enabled = True
+
+# The maintainer's own frame timing in the editor's status bar. It is written on
+# every redraw, so it stays off until a session asks for it: QYI_PERF_STATUS=1
+# in the environment, or global_data.perf_status = True from Python.
+perf_status = os.environ.get("QYI_PERF_STATUS", "").strip().lower() in {
+    "1", "true", "yes", "on"}
 
 # Ids for the pick pass. One Sketch element is on screen once per pattern of its
 # instance chain, so a pick cannot read the element's own uuid back: each

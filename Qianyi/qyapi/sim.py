@@ -26,7 +26,7 @@ from .errors import QyapiError
 from ..model.model_data import refresh_all_uuids
 from ..model.pattern import find_invalid_patterns
 from ..simulation.simulation_manager import simulation_manager
-from ..utilities.console import console_print
+from ..utilities.console import console_print, console
 
 MODE_IDLE = "idle"
 MODE_PREPARED = "prepared"
@@ -351,7 +351,7 @@ def step(frames=1, dt=None):
         _session.mode = MODE_FAILED
         _session.prepared = False
         _session.last_error = f"{type(error).__name__}: {error}"
-        console_print("qyapi.sim.step failed: ", _session.last_error)
+        console.error("qyapi.sim.step failed: ", _session.last_error)
         raise QyapiError(
             f"the engine failed during a step: {_session.last_error}",
             ("the session is no longer stepping",

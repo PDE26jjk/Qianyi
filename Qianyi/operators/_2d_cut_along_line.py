@@ -961,7 +961,7 @@ def cut_pattern(pattern, line, *, sew_along_cut=False, check_crossing=True) -> d
         project.sewings_changed(patterns)
     for entry in patterns:  # loop: one relink mark per half
         entry.need_sewing_update = True
-    console.info(f"[cut] {source_name}: halves of {plan['areas']['a']:.1f} and "
+    console.debug(f"[cut] {source_name}: halves of {plan['areas']['a']:.1f} and "
                  f"{plan['areas']['b']:.1f} mm^2 out of {len(members)} member(s), "
                  f"{plan['moved']} internal line(s) placed, {plan['split']} split, "
                  f"{plan['dropped']} dropped")

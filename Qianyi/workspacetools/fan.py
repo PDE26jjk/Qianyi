@@ -49,7 +49,7 @@ class NODE_T_qmyi_fan(WorkSpaceTool):
         if not node_tree:
             return
         if ensure_edit_mode(context, "EDGE", "EDGE_VERTEX"):
-            console.info('edit_mode = EDGE / EDGE_VERTEX')
+            console.debug('edit_mode = EDGE / EDGE_VERTEX')
             node_tree.update_edge_finder()
         manager = global_data.temp_draw_manager
         region = context.region

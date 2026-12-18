@@ -6,7 +6,7 @@ import uuid
 from typing import Callable, Any, Optional, Dict, List
 import sys
 
-from ..utilities.console import console_print
+from ..utilities.console import console_print, console
 
 
 class Action:
@@ -116,7 +116,7 @@ class TaskManager:
         if self.thread:
             self.thread.join(timeout=5.0)
             if self.thread.is_alive():
-                console_print("TaskManager线程未正常停止")
+                console.warning("TaskManager线程未正常停止")
             self.thread = None
 
         # 停止所有定时任务
@@ -142,8 +142,8 @@ class TaskManager:
                 time.sleep(0.001)  # 1ms
 
             except Exception as e:
-                console_print(f"TaskManager管理线程错误: {e}")
-                console_print(traceback.format_exc())
+                console.error(f"TaskManager管理线程错误: {e}")
+                console.error(traceback.format_exc())
                 time.sleep(0.1)  # 出错后等待100ms
 
         # 清理资源
@@ -185,8 +185,8 @@ class TaskManager:
                     break  # 队列为空，退出循环
 
         except Exception as e:
-            console_print(f"处理命令错误: {e}", "ERROR")
-            console_print(traceback.format_exc())
+            console.error(f"处理命令错误: {e}")
+            console.error(traceback.format_exc())
 
     def _execute_method(self, data, action_id):
         """执行任意方法"""
@@ -194,7 +194,7 @@ class TaskManager:
         action = self._get_action(action_id)
 
         if not action:
-            console_print(f"未找到操作: {action_id}")
+            console.warning(f"未找到操作: {action_id}")
             return
 
         try:
@@ -204,8 +204,8 @@ class TaskManager:
             action._set_result(result)
 
         except Exception as e:
-            console_print(f"方法执行错误: {e}")
-            console_print(traceback.format_exc())
+            console.error(f"方法执行错误: {e}")
+            console.error(traceback.format_exc())
             action._set_exception(e)
 
         # 从待处理列表中移除
@@ -244,8 +244,8 @@ class TaskManager:
                             # console_print(f"单次任务 {task_id} 已执行并禁用")
 
                     except Exception as e:
-                        console_print(f"定时任务 {task_id} 执行错误: {e}", "ERROR")
-                        console_print(traceback.format_exc())
+                        console.error(f"定时任务 {task_id} 执行错误: {e}")
+                        console.error(traceback.format_exc())
 
     def _add_scheduled_task(self, data, action_id):
         task_id, interval, func, args, kwargs, one_shot = data
@@ -269,8 +269,8 @@ class TaskManager:
                             del self.pending_actions[action_id]
 
         except Exception as e:
-            console_print(f"添加定时任务错误: {e}", "ERROR")
-            console_print(traceback.format_exc())
+            console.error(f"添加定时任务错误: {e}")
+            console.error(traceback.format_exc())
             if action:
                 action._set_exception(e)
                 with self.action_lock:
@@ -287,7 +287,7 @@ class TaskManager:
                     del self.scheduled_tasks[task_id]
                     console_print(f"已移除定时任务: {task_id}")
                 else:
-                    console_print(f"未找到定时任务: {task_id}", "WARNING")
+                    console.warning(f"未找到定时任务: {task_id}")
 
                 if action:
                     action._set_result(True)
@@ -296,8 +296,8 @@ class TaskManager:
                             del self.pending_actions[action_id]
 
         except Exception as e:
-            console_print(f"移除定时任务错误: {e}", "ERROR")
-            console_print(traceback.format_exc())
+            console.error(f"移除定时任务错误: {e}")
+            console.error(traceback.format_exc())
             if action:
                 action._set_exception(e)
                 with self.action_lock:
@@ -327,8 +327,8 @@ class TaskManager:
                     raise ValueError(f"未找到定时任务: {task_id}")
 
         except Exception as e:
-            console_print(f"切换定时任务状态错误: {e}", "ERROR")
-            console_print(traceback.format_exc())
+            console.error(f"切换定时任务状态错误: {e}")
+            console.error(traceback.format_exc())
             if action:
                 action._set_exception(e)
                 with self.action_lock:

@@ -558,7 +558,7 @@ class SimulationManager:
         if scene.qmyi.simulation.record_frame_cache:
             self._record_animation_frame(scene.frame_current, sim_data_flat)
 
-        console.info("frame:", scene.frame_current, "simulation: ", (time.time() - start_time) * 1000)
+        console.debug("frame:", scene.frame_current, "simulation: ", (time.time() - start_time) * 1000)
 
     def start_simulation_with_animation(self):
         invalid = self.invalid_simulated_patterns()
@@ -602,7 +602,7 @@ class SimulationManager:
         try:
             solver.apply_to_engine()
         except Exception as error:
-            console_print("Solver panel parameters were not applied: ", error)
+            console.warning("Solver panel parameters were not applied: ", error)
 
     def stop_simulation_with_animation(self):
         self.running = False
@@ -679,7 +679,7 @@ class SimulationManager:
 
     def save_cache_to_pc2(self):
         if len(self.animation_cache) == 0:
-            console_print("缓存中没有数据，无法导出PC2。")
+            console.warning("缓存中没有数据，无法导出PC2。")
             return
 
         sorted_frames = sorted(self.animation_cache.keys())
@@ -719,7 +719,7 @@ class SimulationManager:
                             # 如果中间有缺失帧（不正常情况），用空数据补齐以防文件错位
                             f.write(b'\x00' * (num_vertices * 3 * 4))
             except Exception as e:
-                console_print(f"写入PC2文件失败: {e}")
+                console.error(f"写入PC2文件失败: {e}")
                 continue
 
             # 清理可能存在的旧修改器
@@ -743,7 +743,7 @@ class SimulationManager:
             if obj.data.shape_keys and 'QYSim' in obj.data.shape_keys.key_blocks:
                 obj.data.shape_keys.key_blocks['QYSim'].value = 0.0
 
-            console_print(f"对象 {obj.name} 的缓存已保存至 Mesh Cache 修改器")
+            console.info(f"对象 {obj.name} 的缓存已保存至 Mesh Cache 修改器")
 
         # 导出完成后，自动切换到修改器回放模式
         # self.stop_simulation_with_animation()

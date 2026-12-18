@@ -191,6 +191,21 @@
   python Qianyi/patternlib/tests/run_tests.py
   ```
 
+- 版片编辑器的渲染核心测试（不需要 Blender，也不需要引擎）：
+
+  ```bash
+  python -m unittest tools.test_render_core
+  ```
+
+- 会话开关（渲染路径、状态栏帧耗时、控制台等级）：
+  [docs/environment-switches.md](../docs/environment-switches.md)。
+
+- 发布前必须通过的检查：[docs/release-checks.md](../docs/release-checks.md)。
+
+- 翻译：`Qianyi/m17n.py` 的表沿用 MMD Tools `m17n.py` 的格式；
+  `python tools/extract_ui_strings.py --write` 重新生成，`--missing` 列出还没有
+  翻译的字符串。
+
 - 设计工作用 OpenSpec 跟踪：
 
   ```bash

@@ -163,6 +163,11 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         description="Normal load on this panel in pascals. Positive pushes out of the pattern front. "
                     "Applied at the next PDNewton simulation start",
         default=0.0, soft_min=-100.0, soft_max=100.0, precision=3, options=set())
+
+    def _on_simulation_state_change(self, context):
+        from ..qyapi.sim import invalidate_pattern_state
+        invalidate_pattern_state(self, context.scene)
+
     simulation_state: EnumProperty(
         name="Simulation State",
         description="How this pattern participates in the cloth simulation",
@@ -173,6 +178,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
             ("STIFFENED", "Stiffened", "Solve this pattern with its stiffness multiplier"),
         ),
         default="SIMULATE",
+        update=_on_simulation_state_change,
     )
     stiffness_scale: FloatProperty(
         name="Stiffness Scale",
@@ -181,6 +187,7 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         min=1.0,
         max=100.0,
         precision=3,
+        update=_on_simulation_state_change,
     )
     generator_uuid: IntProperty(
         name="Generator",

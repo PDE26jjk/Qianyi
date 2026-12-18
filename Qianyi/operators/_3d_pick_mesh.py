@@ -12,6 +12,7 @@ from .states.PointSelectionState import PointPickState, MouseOperator
 from .states.StatefulOperator import StateOperator, ReturnState
 from .. import global_data
 from ..declarations import Operators
+from ..simulation.simulation_manager import simulation_manager
 
 
 def get_camera_frame_data(context):
@@ -130,9 +131,14 @@ class VIEW3D_OT_qmyi_pick3d(Operator, StateOperator):
             if res is not None:
                 obj = res['object']
                 if obj.type == 'MESH' and obj.qmyi_simulation_props.is_pattern_mesh:
+                    # Excluded meshes remain visible and can retain an old index.
+                    index = obj.qmyi_simulation_props.simulation_index
+                    active = simulation_manager.simulated_objects
+                    if not 0 <= index < len(active) or active[index]['obj'] != obj:
+                        return
                     self.hit = True
                     self.initial_hit_location = res['location']
-                    self.hit_obj_index = obj.qmyi_simulation_props.simulation_index
+                    self.hit_obj_index = index
                     self.hit_tri_index = res['polygon_index']
                     self.pick_index = simulator.pick_triangle(self.hit_obj_index, self.hit_tri_index,
                                                               np.array(self.initial_hit_location))

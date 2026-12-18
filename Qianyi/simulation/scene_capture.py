@@ -5,11 +5,8 @@ The package is exactly what the frontend would hand to the engine in
 harness needs to rebuild the same scene without Blender: one ``scene.json``
 sidecar and one ``scene.npz`` array file.
 
-Capture is data only. It reads the scene, never saves the ``.blend`` and never
-moves a vertex; the two things it does write back are the per-object
-``simulation_index`` (the engine addresses cloth by that index) and, when the
-sewing topology is stale, the regenerated pattern mesh that
-``setup_sewings_for_simulation`` is defined to produce.
+Capture never advances the solver or saves the ``.blend``. Like simulation it
+refreshes stale meshes and assigns each participant its ``simulation_index``.
 
 Units are the frontend's own, named in the sidecar: positions in metres,
 ``mass`` in g/m^2, ``thickness`` and ``granularity`` in millimetres, angles in
@@ -23,10 +20,9 @@ import time
 import bpy
 import numpy as np
 
-from ..model.model_data import refresh_all_uuids
 from ..model.pattern import find_invalid_patterns
 from . import scene_package
-from .simulation_manager import build_object_payload
+from .simulation_manager import build_scene_payload
 
 # entry key -> (array key pattern, dtype)
 OBJECT_ARRAYS = (
@@ -38,51 +34,6 @@ OBJECT_ARRAYS = (
     ("fixed_vertices", "obj{index}_fixed_vertices", np.float32),
     ("attached_vertices", "obj{index}_attached_vertices", np.float32),
 )
-
-
-def _participation_objects():
-    """The objects ``SimulationManager.setup_data`` would send, in its order.
-
-    Same rule: every mesh that is a pattern mesh or participates in the
-    simulation, cloth first, obstacles after (the sort is stable, so the file
-    order is kept inside each group).
-    """
-    pairs = []
-    for obj in bpy.data.objects:
-        if obj.type != 'MESH':
-            continue
-        props = obj.qmyi_simulation_props
-        if props.is_pattern_mesh or props.participate_in_simulation:
-            pairs.append((0 if props.is_pattern_mesh else 1, obj))
-    pairs.sort(key=lambda item: item[0])
-    return [obj for _, obj in pairs]
-
-
-def _cloth_projects(objects):
-    projects = []
-    for obj in objects:
-        props = obj.qmyi_simulation_props
-        if props.is_pattern_mesh:
-            project = props.pattern.project
-            if project not in projects:
-                projects.append(project)
-    return projects
-
-
-def _captured_patterns(objects):
-    """The patterns whose mesh is part of the capture."""
-    patterns = []
-    for obj in objects:
-        props = obj.qmyi_simulation_props
-        if not props.is_pattern_mesh:
-            continue
-        try:
-            pattern = props.pattern
-        except ValueError:
-            continue
-        if pattern is not None and pattern not in patterns:
-            patterns.append(pattern)
-    return patterns
 
 
 def _edge_lengths(entry):
@@ -153,30 +104,10 @@ def collect(solver=None, parameters=None):
     ``solver`` / ``parameters`` are the state the engine should be started
     with; when they are None the scene's own solver panel is used.
 
-    Order matters. The objects are indexed first (that is the addressing the
-    engine and the sewing pairs use), then the sewing topology is rebuilt - the
-    same rebuild ``setup_data`` performs when a simulation starts, which also
-    regenerates a pattern mesh whose granularity changed since it was saved -
-    and only then is the mesh read. Reading before the rebuild would capture
-    the mesh stored in the file instead of the mesh the engine receives, and a
-    second capture in the same session would then disagree with the first.
+    Refresh meshes and number the final participants exactly as a run would,
+    without creating or activating any simulation shape keys.
     """
-    refresh_all_uuids()
-    objects = _participation_objects()
-    for index, obj in enumerate(objects):
-        obj.qmyi_simulation_props.simulation_index = index
-
-    sewings = []
-    for project in _cloth_projects(objects):
-        for sewing in project.setup_sewings_for_simulation():
-            sewings.append(sewing)
-
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    entries = []
-    for obj in objects:
-        entry = build_object_payload(obj, depsgraph, ensure_shape_keys=False)
-        if entry is not None:
-            entries.append(entry)
+    entries, sewings = build_scene_payload(ensure_shape_keys=False)
 
     arrays = {}
     objects_json = []
@@ -215,7 +146,9 @@ def collect(solver=None, parameters=None):
     # capture still goes out - it may be the repro - but it says so.
     summary["invalid_patterns"] = sorted(
         pattern.name or "(unnamed pattern)"
-        for pattern in find_invalid_patterns(_captured_patterns(objects)))
+        for pattern in find_invalid_patterns(
+            entry['obj'].qmyi_simulation_props.pattern for entry in entries
+            if entry['object_type'] == 0))
     blend = bpy.data.filepath
     payload = {
         "format": scene_package.FORMAT_NAME,

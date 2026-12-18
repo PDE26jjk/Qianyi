@@ -51,6 +51,11 @@ def build_object_payload(obj, depsgraph, ensure_shape_keys=True):
     mesh: bpy.types.Mesh = obj.data
     sim_props = obj.qmyi_simulation_props
     is_cloth = sim_props.is_pattern_mesh
+    if is_cloth:
+        pattern: Pattern = sim_props.pattern
+        simulation_state = pattern.simulation_state
+        if simulation_state == 'EXCLUDED':
+            return None
     num_vertices = len(mesh.vertices)
     vertices_local = np.empty(num_vertices * 3, dtype=np.float32)
     world_matrix = obj.matrix_world
@@ -113,10 +118,6 @@ def build_object_payload(obj, depsgraph, ensure_shape_keys=True):
               'world_matrix': world_matrix,
               'object_type': 0 if is_cloth else 1}
     if is_cloth:
-        pattern: Pattern = sim_props.pattern
-        simulation_state = str(getattr(pattern, "simulation_state", "SIMULATE"))
-        if simulation_state == "EXCLUDED":
-            return None
         fabric = pattern.fabric
         result['collision_layer'] = pattern.collision_layer
         result['grain_dir'] = pattern.grain_dir
@@ -149,6 +150,68 @@ def build_object_payload(obj, depsgraph, ensure_shape_keys=True):
     return result
 
 
+def participation_objects():
+    """Yield cloth first, then colliders. Call after refreshing the UUID map."""
+    obstacles = []
+    for obj in bpy.data.objects:
+        if obj.type != 'MESH':
+            continue
+        props = obj.qmyi_simulation_props
+        if props.is_pattern_mesh:
+            if props.pattern.simulation_state != 'EXCLUDED':
+                yield obj
+        elif props.participate_in_simulation:
+            obstacles.append(obj)
+    yield from obstacles
+
+
+def build_scene_payload(*, ensure_shape_keys):
+    """Use the same final object order for live simulation, stepping and capture."""
+    refresh_all_uuids()
+    projects = dict.fromkeys(obj.qmyi_simulation_props.pattern.project
+                             for obj in participation_objects()
+                             if obj.qmyi_simulation_props.is_pattern_mesh)
+    for project in projects:
+        project.prepare_pattern_meshes()
+
+    # Preparation can replace meshes. Number only the final list, never the
+    # objects saved by the previous run or the pre-rebuild scene.
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    entries = []
+    cloth_indices = {}
+    for obj in list(participation_objects()):
+        entry = build_object_payload(obj, depsgraph, ensure_shape_keys=ensure_shape_keys)
+        if entry is None:
+            continue
+        index = len(entries)
+        obj.qmyi_simulation_props.simulation_index = index
+        if entry['object_type'] == 0:
+            cloth_indices[obj] = index
+        entries.append(entry)
+
+    sewings = []
+    for project in projects:
+        for seam in project.sewings:
+            sides = (seam.side1.pattern, seam.side2.pattern)
+            if any(p is None for p in sides):
+                raise ValueError(f"Missing pattern on sewing {seam.name!r}")
+            if any(p.simulation_state == 'EXCLUDED' for p in sides):
+                continue
+            indices = tuple(cloth_indices.get(p.mesh_object) for p in sides)
+            if None in indices:
+                raise ValueError(f"Missing cloth mesh on sewing {seam.name!r}")
+            data = seam.get_stitch_data()
+            if data['patterns'] != indices:
+                raise ValueError(f"Incorrect pattern indices on sewing {seam.name!r}")
+            for column, index in enumerate(indices):
+                count = len(entries[index]['vertices']) // 3
+                vertices = data['stitches'][:, column]
+                if vertices.size and (vertices.min() < 0 or vertices.max() >= count):
+                    raise ValueError(f"Invalid stitch on {sides[column].name!r} in sewing {seam.name!r}")
+            sewings.append(data)
+    return entries, sewings
+
+
 class SimulationManager:
     _instance = None
     simulation_task_name = "simulation_task"
@@ -165,6 +228,8 @@ class SimulationManager:
 
         self.running = False
         self.run_count = 0
+        # Blender identifies a timer by the callable's identity.
+        self._apply_timer = self._apply_blender_data
 
         # 模拟对象管理
         self.simulated_objects = []  # 所有参与模拟的对象
@@ -232,7 +297,7 @@ class SimulationManager:
         return 0.0045
 
     def update_N_frames_debug(self, n):
-        if self.running:
+        if self.running or not self.simulated_objects:
             return
         for i in range(n):
             start = time.time()
@@ -250,7 +315,7 @@ class SimulationManager:
         console_print("frame: ", self.run_count)
 
     def update_to_frames_debug(self, n):
-        if self.running:
+        if self.running or not self.simulated_objects:
             return
         if n < self.run_count:
             return
@@ -391,46 +456,24 @@ class SimulationManager:
                 self.new_frame_data_available = True
 
     def setup_data(self):
-        # The uuid -> object map is in-memory only, so a session that just
-        # opened a file (or ran an undo) has an empty one and every pattern /
-        # fabric / edge lookup fails. Rebuild it explicitly instead of relying
-        # on the UI panels to have filled it.
-        refresh_all_uuids()
-        self.simulated_objects.clear()
-        self.world_matrixs.clear()
-        # A new payload invalidates the previous frame's colours.
         self.colored_objects.clear()
         self.frame_times.clear()
+        self.simulated_objects.clear()
+        self.world_matrixs.clear()
         self.sewings.clear()
-        # Mesh preparation can change the object list. Resolve it before assigning indices.
-        projects = dict.fromkeys(obj.qmyi_simulation_props.pattern.project
-                                 for obj in bpy.data.objects
-                                 if obj.type == 'MESH' and obj.qmyi_simulation_props.is_pattern_mesh)
-        for project in projects:  # One rebuild per participating project.
-            project.prepare_pattern_meshes()
-        for obj in bpy.data.objects:  # Each mesh owns its simulation properties.
-            if obj.type == 'MESH':
-                props = obj.qmyi_simulation_props
-                if props.is_pattern_mesh or props.participate_in_simulation:
-                    self._initialize_object_simulation(obj)
-        self.simulated_objects.sort(key=lambda x: x['object_type'])
+        self.simulated_objects, self.sewings = build_scene_payload(ensure_shape_keys=True)
         # Keep the per-frame transform lookup in the same order as the payload.
         self.world_matrixs = [item["obj"].matrix_world.copy() for item in self.simulated_objects]
         vertices_offset = 0
         faces_offset = 0
         edges_offset = 0
-        for i, item in enumerate(self.simulated_objects):
-            item["obj"].qmyi_simulation_props.simulation_index = i
+        for item in self.simulated_objects:
             item["vertices_offset"] = vertices_offset
             item["faces_offset"] = faces_offset
             item["edges_offset"] = edges_offset
             vertices_offset += len(item['vertices']) // 3
             faces_offset += len(item['triangles']) // 3
             edges_offset += len(item['edges']) // 2
-
-        # A stitch records both object indices by value. Only the sorted payload owns them.
-        for project in projects:
-            self.sewings.extend(seam.get_stitch_data() for seam in project.sewings)
 
     def start_simulation(self):
         """开始物理模拟"""
@@ -453,19 +496,20 @@ class SimulationManager:
             self.new_cloth_data_available = False
 
         task_mgr.enable_scheduled_task(self.simulation_task_name)
-        if not bpy.app.timers.is_registered(self._apply_blender_data):
-            bpy.app.timers.register(self._apply_blender_data, persistent=True)
+        if not bpy.app.timers.is_registered(self._apply_timer):
+            bpy.app.timers.register(self._apply_timer, persistent=True)
         if self._frame_changed_post_free_simulation not in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.append(self._frame_changed_post_free_simulation)
         return True
 
     def stop_simulation(self):
         """停止物理模拟"""
-        task_mgr.disable_scheduled_task(self.simulation_task_name)
         self.running = False
+        # Let an in-flight update finish before its mesh table can be discarded.
+        task_mgr.disable_scheduled_task(self.simulation_task_name).wait()
 
-        if bpy.app.timers.is_registered(self._apply_blender_data):
-            bpy.app.timers.unregister(self._apply_blender_data)
+        if bpy.app.timers.is_registered(self._apply_timer):
+            bpy.app.timers.unregister(self._apply_timer)
         if self._frame_changed_post_free_simulation in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.remove(self._frame_changed_post_free_simulation)
 
@@ -474,34 +518,10 @@ class SimulationManager:
             self.pending_colors = None
             self.new_cloth_data_available = False
 
-    def _initialize_object_simulation(self, obj):
-        """初始化对象的模拟数据"""
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        result = build_object_payload(obj, depsgraph, ensure_shape_keys=True)
-        if result is None:
-            return False
-        self.simulated_objects.append(result)
-        console_print(f"已初始化 {obj.name} 的模拟数据")
-        return True
-
     def simulated_patterns(self):
         """Every pattern whose mesh a start would hand to the engine."""
-        patterns = []
-        for obj in bpy.data.objects:
-            if obj.type != 'MESH':
-                continue
-            props = obj.qmyi_simulation_props
-            if not (props.is_pattern_mesh or props.participate_in_simulation):
-                continue
-            try:
-                pattern = props.pattern if props.is_pattern_mesh else None
-            except ValueError:
-                # A mesh whose pattern is gone cannot be simulated either; it
-                # has no outline to check, so it does not block a start here.
-                pattern = None
-            if pattern is not None and pattern not in patterns:
-                patterns.append(pattern)
-        return patterns
+        return [obj.qmyi_simulation_props.pattern for obj in participation_objects()
+                if obj.qmyi_simulation_props.is_pattern_mesh]
 
     def invalid_simulated_patterns(self):
         """The patterns that have to be fixed before a simulation may start.
@@ -513,7 +533,10 @@ class SimulationManager:
         # A mesh resolves its pattern through the uuid map, which a session that
         # just opened the file has not filled yet.
         refresh_all_uuids()
-        return find_invalid_patterns(self.simulated_patterns(), force=True)
+        patterns = self.simulated_patterns()
+        if not patterns:
+            raise ValueError("No participating patterns. Include at least one pattern to simulate.")
+        return find_invalid_patterns(patterns, force=True)
 
     def refuse_invalid_start(self, invalid):
         """Report why a start was refused. Never touches the engine."""

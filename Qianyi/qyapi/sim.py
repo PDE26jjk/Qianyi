@@ -24,8 +24,7 @@ import numpy as np
 
 from .errors import QyapiError
 from ..model.model_data import refresh_all_uuids
-from ..model.pattern import find_invalid_patterns
-from ..simulation.simulation_manager import simulation_manager
+from ..simulation.simulation_manager import participation_objects, simulation_manager
 from ..utilities.console import console_print, console
 
 MODE_IDLE = "idle"
@@ -72,42 +71,11 @@ def _solver_panel():
     return getattr(qmyi, "solver", None)
 
 
-def _participation_objects():
-    """The mesh objects a run would hand to the engine."""
-    objects = []
-    # Loop over the scene's objects: one RNA property read per object.
-    for obj in bpy.data.objects:
-        if obj.type != "MESH":
-            continue
-        props = getattr(obj, "qmyi_simulation_props", None)
-        if props is None:
-            continue
-        if props.is_pattern_mesh or props.participate_in_simulation:
-            objects.append(obj)
-    return objects
-
-
-def _simulated_patterns():
-    """Every pattern whose mesh a run would send to the engine."""
-    patterns = []
-    for obj in _participation_objects():
-        props = obj.qmyi_simulation_props
-        if not props.is_pattern_mesh:
-            continue
-        try:
-            pattern = props.pattern
-        except ValueError:
-            # The mesh outlived its pattern; it carries no outline to check.
-            pattern = None
-        if pattern is not None and pattern not in patterns:
-            patterns.append(pattern)
-    return patterns
-
-
 def _invalid_patterns():
-    """Force a fresh outline test - a cached answer must not start a run."""
-    refresh_all_uuids()
-    return find_invalid_patterns(_simulated_patterns(), force=True)
+    try:
+        return simulation_manager.invalid_simulated_patterns()
+    except ValueError as error:
+        raise QyapiError(str(error)) from error
 
 
 def _refuse_invalid(invalid, action):
@@ -323,7 +291,8 @@ def step(frames=1, dt=None):
                          (f"last error: {_session.last_error}",
                           "call qyapi.sim.prepare() again"))
     if not _session.prepared:
-        raise QyapiError("nothing is prepared", ("call qyapi.sim.prepare() first",))
+        raise QyapiError(_session.last_error or "nothing is prepared",
+                         ("call qyapi.sim.prepare() first",))
 
     frames = int(frames)
     if frames < 1:
@@ -453,7 +422,7 @@ def read(patterns=None):
         wanted = {patterns} if isinstance(patterns, str) else {str(name) for name in patterns}
 
     entries = []
-    for obj in _participation_objects():  # loop: one RNA read per object
+    for obj in participation_objects():  # loop: one RNA read per object
         props = obj.qmyi_simulation_props
         name = None
         if props.is_pattern_mesh:
@@ -500,18 +469,52 @@ def _plain(value):
     return value
 
 
-def invalidate_after_undo():
-    """Detach the old payload without writing to restored Blender meshes."""
+def _discard_payload():
+    """Retire the index table and stop its consumers before another prepare."""
     manager = simulation_manager
     if manager.running:
         manager.stop_simulation()
         manager.stop_simulation_with_animation()
-    manager.stop_play_cache()
     manager.simulated_objects.clear()
     manager.world_matrixs.clear()
     manager.sewings.clear()
     manager.colored_objects.clear()
+    manager.simulator = None
     _session.clear()
+
+
+def invalidate_after_undo():
+    """Detach the old payload without writing to restored Blender meshes."""
+    _discard_payload()
+    simulation_manager.stop_play_cache()
+
+
+def invalidate_pattern_state(pattern, scene):
+    """A changed participant or effective stiffness requires a fresh engine binding."""
+    manager = simulation_manager
+    if not manager.running and not _session.prepared:
+        return
+    obj = pattern.mesh_object
+    if obj is None:
+        return
+    entry = next((item for item in manager.simulated_objects if item['obj'] == obj), None)
+    state = pattern.simulation_state
+    scale = pattern.stiffness_scale if state == 'STIFFENED' else 1.0
+    if entry is None and state == 'EXCLUDED':
+        return
+    if (entry is not None and entry['simulation_state'] == state.lower()
+            and entry['stiffness_scale'] == scale):
+        return
+
+    _discard_payload()
+    if scene is not None:
+        settings = scene.qmyi.simulation
+        if settings.enable_free_simulation:
+            settings.enable_free_simulation = False
+        if settings.simulation_with_animation:
+            settings.simulation_with_animation = False
+    _session.last_error = f"{pattern.name}: simulation state changed. Restart or call qyapi.sim.prepare()."
+    console.warning(_session.last_error)
 
 
 def reset():
@@ -523,7 +526,7 @@ def reset():
     """
     refresh_all_uuids()
     cleared = 0
-    for obj in _participation_objects():  # loop: one shape-key write per object
+    for obj in participation_objects():  # loop: one shape-key write per object
         mesh = obj.data
         keys = mesh.shape_keys.key_blocks if mesh.shape_keys is not None else None
         if keys is None or "QYSim" not in keys or "QYBasis" not in keys:

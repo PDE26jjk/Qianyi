@@ -396,11 +396,12 @@ def set_simulation_state(name, state, stiffness_scale=None, project=None):
     value = str(state).upper()
     if value not in {"SIMULATE", "EXCLUDED", "FROZEN", "STIFFENED"}:
         raise QyapiError("state must be SIMULATE, EXCLUDED, FROZEN or STIFFENED")
-    pattern.simulation_state = value
     if stiffness_scale is not None:
         value_scale = float(stiffness_scale)
         if not np.isfinite(value_scale) or value_scale < 1.0 or value_scale > 100.0:
             raise QyapiError("stiffness_scale must be finite and in [1, 100]")
+    pattern.simulation_state = value
+    if stiffness_scale is not None:
         pattern.stiffness_scale = value_scale
     address.write_done(f"set simulation state on {pattern.name}")
     return address.jsonify(_edit_result(pattern, "set_simulation_state"))

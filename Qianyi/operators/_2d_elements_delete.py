@@ -382,6 +382,10 @@ class NODE_OT_elements_delete(Operator2DBase):
                     sps = spline_del[i]
                     if len(sps) > 0:
                         for j in sorted(sps, reverse=True):
+                            # The identity goes before the point does: the map
+                            # would otherwise answer for a control point that is
+                            # no longer there.
+                            e.spline_points[j].forget_uuid()
                             e.spline_points.remove(j)
                         e.refresh_collection_uuid(e.spline_points)
                 sketch = p.require_sketch()

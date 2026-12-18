@@ -10,6 +10,11 @@ uuid2obj = {}
 # for these links during every redraw, so rebuilding them with the identity map
 # avoids a costly RNA path lookup after load and undo.
 parent_uuid2obj = {}
+# Where an element sits in its parent: uuid -> (parent uuid, collection name,
+# index). The walk that rebuilds the identity map knows both, so a parent can
+# be answered from here instead of from an RNA path - which is what a redraw
+# that asks for the parent of every selected point would otherwise pay for.
+parent_place = {}
 # GPU renderers survive Blender undo when their owning geometry is unchanged.
 # They are session-only and are discarded when a file is replaced.
 renderer_cache = {}

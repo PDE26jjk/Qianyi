@@ -5,6 +5,7 @@ from bpy.utils import register_classes_factory
 
 from ..utilities.cubic_spline import get_handles_after_split, compute_split_handles
 from ..utilities.geometric_operation import split_bezier
+from ..model import pattern_geometry as geometry
 from ..model.pattern import Pattern, chain_of_edge, interactive_edit_allowed
 from ..model.generator import refuse_generated_edit
 from ..model.qianyi_data import ensure_edit_mode
@@ -152,6 +153,17 @@ class NODE_OT_add_vertex(Operator2DBase):
         # One Sketch per instance chain: the split is written once. This pattern
         # meshes from it now; the other readers of the Sketch were marked by the
         # write and rebuild when a consumer asks them for a mesh.
+        # The seam ends that sit on the edge being split are read before the
+        # write: after it the old edge is only the left half, and a seam that
+        # still named it with 0 -> 1 would silently lose the right half.
+        old_edge_uuid = int(edge.global_uuid)
+        original_points = np.asarray(edge.render_points, dtype=np.float64)
+        original_length = float(
+            np.linalg.norm(np.diff(original_points, axis=0), axis=1).sum())
+        piece_lengths = [t * original_length,
+                         max(original_length - t * original_length, 0.0)]
+        ends = geometry._sewing_ends_on(pattern, [(old_edge_uuid, original_points)])
+
         v_index = pattern.add_vertex(temp_point.co)
         # Adding to a collection retires every wrapper it handed out before, so
         # each edge is read back by its place after the write that moved it: the
@@ -175,6 +187,10 @@ class NODE_OT_add_vertex(Operator2DBase):
                 point.get_temp_data()
                 point.co = e.spline_points[i].co
             for i in range(insert_at_final, spline_points_size).__reversed__():
+                # The identity goes before the point does: the map would
+                # otherwise answer for a control point that is no longer there,
+                # and a pick or a hover would read the memory it freed.
+                e.spline_points[i].forget_uuid()
                 e.spline_points.remove(i)
             # Both collections were rewritten, and adding or removing retires the
             # wrappers they handed out before: the map has to name the ones they
@@ -190,9 +206,22 @@ class NODE_OT_add_vertex(Operator2DBase):
         pattern.refresh_collection_uuid(pattern.vertices)
         pattern.refresh_collection_uuid(chain_edges)
 
+        # Every write is done, so the curves have to be sampled again: the new
+        # edge was sampled by the write that created it, before it was given
+        # the control points it carries now, and would stay cached as a
+        # straight line without this.
+        sketch = pattern.require_sketch()
+        sketch.geometry_written()
+        # The seam ends move onto the piece that holds the place they were
+        # drawn at, and both patterns of every seam that moved are signalled.
+        if ends:
+            pieces = {old_edge_uuid: geometry._piece_table_on(
+                chain_edges, edge_index, piece_lengths)}
+            geometry._remap_sewing_ends_on(pattern, ends, pieces)
+            geometry._mark_sewings(pattern, ends)
         # One Sketch serves the whole instance chain, so the new point is one
         # edit for every member: the Sketch builds each of their meshes.
-        pattern.require_sketch().rebuild_meshes()
+        sketch.rebuild_meshes()
         # The outline changed, so the finder the tools snap against is stale:
         # without this the next click snaps to the shape that used to be there,
         # and its offsets no longer fit the edges the pattern has now.

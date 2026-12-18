@@ -120,6 +120,11 @@ class ModelData:
         # in it, so an element that moved to another chain would be answered with
         # the chain it left. The path below is checked against the place it
         # names, which is what makes the answer safe to keep.
+        place = self._remembered_parent_place()
+        if place is not None:
+            parent = self._parent_at_place(place)
+            if parent is not None:
+                return parent
         remembered = self._remembered_parent_path()
         if remembered is not None:
             parent = self._parent_at(remembered)
@@ -129,6 +134,38 @@ class ModelData:
         parent = self.id_data.path_resolve(path.rsplit('.', 1)[0])
         self._remember_parent_path(path)
         return parent
+
+    def _remembered_parent_place(self):
+        """Where the identity walk found this element, or None.
+
+        The walk runs when a file is loaded and after an undo, which are
+        exactly the moments every element would otherwise ask Blender for its
+        own path - the one call here that costs milliseconds.
+        """
+        try:
+            place = global_data.parent_place.get(int(self.global_uuid))
+            return place if isinstance(place, tuple) else None
+        except Exception:
+            return None
+
+    def _parent_at_place(self, place):
+        """The parent a recorded place names, while it still holds this element.
+
+        The place is checked the way a remembered path is: the parent is
+        answered only when the collection it names still has this element's
+        identity at that index, so an element that moved answers with the slow
+        path instead of with the parent it left.
+        """
+        try:
+            parent_uuid, name, index = place
+            parent = global_data.get_obj_by_uuid(parent_uuid)
+            if parent is None:
+                return None
+            if getattr(parent, name)[index].global_uuid != self.global_uuid:
+                return None
+            return parent
+        except Exception:
+            return None
 
     def _remembered_parent_path(self):
         """The path this element's parent was last resolved from, or None.
@@ -209,21 +246,41 @@ def register_parent(child, parent):
         pass
 
 
-def _register_edge(edge, parent):
+def remember_place(child, parent, name, index):
+    """Record where in its parent an element sits, for `get_parent`."""
+    try:
+        child_uuid = int(child.global_uuid)
+        parent_uuid = int(parent.global_uuid)
+        if child_uuid == -1 or parent_uuid == -1:
+            return
+        global_data.parent_place[child_uuid] = (parent_uuid, name, int(index))
+    except Exception:
+        # Keeping the place is an optimisation; the walk goes on without it.
+        pass
+
+
+def _register_edge(edge, parent, name, index):
     """An edge owns its control handles, its spline points and its samples.
 
     A pattern's own copy of the samples it meshed with lives on the pattern (see
     `Pattern.geo_points`); it is a read-only mirror, so it is deliberately not
     part of the identity map a pick or a lookup walks.
+
+    `name` and `index` are where the walk found the edge, which is what lets a
+    later `get_parent` answer from the identity map instead of asking Blender
+    for a path.
     """
     count = register_uuid(edge)
     register_parent(edge, parent)
-    for vertex in edge.handles:
+    remember_place(edge, parent, name, index)
+    for slot, vertex in enumerate(edge.handles):  # loop: one handle per slot
         count += register_uuid(vertex)
         register_parent(vertex, edge)
-    for vertex in edge.spline_points:
+        remember_place(vertex, edge, "handles", slot)
+    for slot, vertex in enumerate(edge.spline_points):  # loop: one point per slot
         count += register_uuid(vertex)
         register_parent(vertex, edge)
+        remember_place(vertex, edge, "spline_points", slot)
     return count
 
 
@@ -242,6 +299,7 @@ def refresh_all_uuids():
     from ..utilities.node_tree import get_all_node_tree
 
     global_data.parent_uuid2obj.clear()
+    global_data.parent_place.clear()
     count = 0
     for project in get_all_node_tree():
         count += register_uuid(project)
@@ -259,16 +317,18 @@ def refresh_all_uuids():
         # Sketch has an identity.
         for sketch in project.sketches:
             count += register_uuid(sketch)
-            for vertex in sketch.vertices:
+            for index, vertex in enumerate(sketch.vertices):  # loop: one vertex per slot
                 count += register_uuid(vertex)
                 register_parent(vertex, sketch)
-            for edge in sketch.edges:
-                count += _register_edge(edge, sketch)
-            for line in sketch.internal_lines:
+                remember_place(vertex, sketch, "vertices", index)
+            for index, edge in enumerate(sketch.edges):  # loop: one edge per slot
+                count += _register_edge(edge, sketch, "edges", index)
+            for index, line in enumerate(sketch.internal_lines):  # loop: one line per slot
                 count += register_uuid(line)
                 register_parent(line, sketch)
-                for edge in line.edges:
-                    count += _register_edge(edge, line)
+                remember_place(line, sketch, "internal_lines", index)
+                for slot, edge in enumerate(line.edges):  # loop: one edge per slot
+                    count += _register_edge(edge, line, "edges", slot)
         for pattern in project.patterns:
             count += register_uuid(pattern)
     return count

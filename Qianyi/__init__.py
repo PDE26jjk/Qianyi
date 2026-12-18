@@ -1,6 +1,16 @@
-import bpy
+try:
+    import bpy
+except ModuleNotFoundError:
+    bpy = None
 
-from .registration import register_full, unregister_full
+if bpy is not None:
+    from .registration import register_full, unregister_full
+else:
+    def register_full():
+        raise RuntimeError("Qianyi addon registration requires Blender")
+
+    def unregister_full():
+        return None
 
 bl_info = {
     "name": "Qianyi",

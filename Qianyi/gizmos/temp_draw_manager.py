@@ -1,4 +1,5 @@
 import ctypes
+import os
 import time
 from typing import List
 
@@ -24,6 +25,9 @@ from ..model.pattern import Pattern
 from ..utilities.node_tree import get_active_node_tree
 from .GizmosMeshRenderer import MeshRenderer
 from .silhouette_guide import SilhouetteGuide
+from .render_adapter import BlenderPlanAdapter
+from .render_source import BlenderSnapshotSource
+from ..render_core import PlanBuilder
 
 
 INVALID_PATTERN_COLOR = (1.0, 0.25, 0.2, 1.0)
@@ -129,6 +133,10 @@ class TempDrawManager:
         # the pair is what a pick reads back, and an element on its own never
         # says which member was under the pointer.
         self.pick_of_id = {}
+        # The pick table the batched pass built, and the entries it was built
+        # from: a view change redraws the pass without rebuilding the table.
+        self.pick_table = {}
+        self.pick_entries = None
         # ID rendering is much more expensive than the visible curve pass, so a
         # redraw that changes nothing it draws leaves it out. What it draws is
         # described by `_id_state`; `id_pass_dirty` carries the changes no state
@@ -145,14 +153,38 @@ class TempDrawManager:
         # reacts to a click reads it here, and the selection turns it into the
         # active pattern.
         self.hover_pick = None
+        # The same hover as values. A deleted element takes its wrapper with
+        # it, and reading a freed wrapper is an access violation inside
+        # Blender rather than an exception Python can catch, so what the
+        # pointer was over is remembered as uuids that can be checked against
+        # the identity map without touching the object.
+        self.hover_pick_uuids = None
+        self.hover_object_uuid = None
         # Projection of the project's silhouette objects, drawn behind the
         # patterns. Built lazily: a GPU shader cannot be created before the draw
         # callback has a context.
         self.silhouette_guide = None
+        self.snapshot_source = BlenderSnapshotSource()
+        self.plan_builder = PlanBuilder()
+        self.render_adapter = BlenderPlanAdapter()
+        self.last_render_plan = None
+        self.defer_id_for_transform = False
+        # The batched path is the editor's renderer. QYI_DRAW_BACKEND=legacy
+        # keeps the per-object path for a session that still needs it.
+        self.use_batched_renderer = (os.environ.get("QYI_DRAW_BACKEND", "batched")
+                                    .lower() != "legacy")
 
     def add_point(self):
         self.points.append(Point())
         return self.points[-1]
+
+    def set_batched_renderer(self, enabled: bool) -> None:
+        """Switch render paths and discard state that belongs to the old path."""
+        enabled = bool(enabled)
+        if enabled == self.use_batched_renderer:
+            return
+        self.use_batched_renderer = enabled
+        self.reset_document()
 
     def add_line(self, point1=(0, 0), point2=(0, 0)):
         self.lines.append(Line())
@@ -174,7 +206,14 @@ class TempDrawManager:
         self.moving_curves.append(MovingCurve(edge))
         return self.moving_curves[-1]
 
-    def clear(self):
+    def clear(self) -> None:
+        """Drop the transient editor state: previews and what a gesture left.
+
+        This is what a tool calls when it starts or ends a gesture. The
+        document's geometry caches are left alone: a gesture that changes
+        geometry marks it through the model, and dropping them here would
+        rebuild every curve and every GPU batch twice for one edit.
+        """
         self.symmetry_preview = []
         self.symmetry_source = []
         self.symmetry_axis = None
@@ -184,6 +223,29 @@ class TempDrawManager:
         self.tool_points.clear()
         self.tool_lines.clear()
         self.tool_polyline = None
+        self.id_pass_dirty = True
+        self.last_id_view_state = None
+        self.last_id_mode_state = None
+        self.last_id_state = None
+
+    def reset_document(self) -> None:
+        """Drop everything that belongs to the document that is open.
+
+        A file load, an undo and an addon reload replace the wrappers the
+        caches hold, so this is the one that clears them. The pick table goes
+        with them: it names objects an undo has replaced.
+        """
+        self.snapshot_source.clear()
+        self.plan_builder.clear()
+        self.render_adapter.clear()
+        self.last_render_plan = None
+        self.defer_id_for_transform = False
+        self.pick_table = {}
+        self.pick_entries = None
+        self.pick_of_id = {}
+        self.hover_pick = None
+        self.hover_pick_uuids = None
+        self.hover_object_uuid = None
         self.id_pass_dirty = True
         self.last_id_view_state = None
         self.last_id_mode_state = None
@@ -443,6 +505,27 @@ class TempDrawManager:
             return None
         return pattern, kind, element
 
+    def retire_dead_hover(self, qmyi) -> None:
+        """Forget a hover whose object is gone.
+
+        Deleting an element frees the memory its wrapper points at, and the
+        next read of that wrapper takes Blender down from C. The identity map
+        is the one place that says an element is gone without touching it, so
+        the hover is dropped from there before anything reads the wrapper.
+        """
+        if self.hover_pick is not None:
+            uuids = self.hover_pick_uuids
+            if (uuids is None or uuids[0] not in global_data.uuid2obj
+                    or uuids[1] not in global_data.uuid2obj):
+                self.hover_pick = None
+                self.hover_pick_uuids = None
+        else:
+            self.hover_pick_uuids = None
+        if (self.hover_object_uuid is not None
+                and self.hover_object_uuid not in global_data.uuid2obj):
+            qmyi.set_hover_object(None)
+            self.hover_object_uuid = None
+
     def refresh_pick(self, context, location=None):
         """Read what the last ID pass drew under the pointer, and hover it.
 
@@ -458,7 +541,14 @@ class TempDrawManager:
         if location is not None:
             self.mouse_location = location
         qmyi = context.scene.qmyi
+        self.retire_dead_hover(qmyi)
         id_texture = self.id_texture
+        if self.defer_id_for_transform:
+            self.hover_pick = None
+            self.hover_pick_uuids = None
+            self.hover_object_uuid = None
+            qmyi.set_hover_object(None)
+            return None
         if id_texture is None or self.mouse_location is None:
             return None
         mouse_x = int(round(self.mouse_location[0]))
@@ -477,14 +567,20 @@ class TempDrawManager:
             if picked is not None:
                 pattern, kind, obj = picked
                 self.hover_pick = (pattern, kind, obj)
+                self.hover_pick_uuids = (int(pattern.global_uuid),
+                                         int(obj.global_uuid))
             else:
                 obj = global_data.get_obj_by_uuid(uuid, False)
                 self.hover_pick = None
+                self.hover_pick_uuids = None
         else:
             self.hover_pick = None
+            self.hover_pick_uuids = None
         old_hover = qmyi.hover_object
         if old_hover != obj:
             qmyi.set_hover_object(obj)
+            self.hover_object_uuid = (None if obj is None
+                                      else int(obj.global_uuid))
             if context.area is not None:
                 context.area.tag_redraw()
         elif qmyi.edit_mode == "SEWING" and qmyi.edit_sub_mode == "ADD_SEWING1":
@@ -546,6 +642,7 @@ class TempDrawManager:
                 for sewing in sewings:
                     parts.append(int(sewing.global_uuid))
                     parts.append(bool(sewing.need_render_update))
+                    parts.append(int(sewing.render_revision))
                 pick = self.hover_pick
                 parts.append(None if pick is None else
                              (int(pick[0].global_uuid), pick[1], int(pick[2].global_uuid)))
@@ -556,6 +653,7 @@ class TempDrawManager:
         width, height = region.width, region.height
         node_tree = get_active_node_tree(context)
         qmyi = context.scene.qmyi
+        self.retire_dead_hover(qmyi)
         view_state = self._id_view_state(context)
         mode_state = (qmyi.edit_mode, qmyi.edit_sub_mode)
         state = self._id_state(node_tree, qmyi, width, height, view_state)
@@ -575,6 +673,10 @@ class TempDrawManager:
             self.region_height = height
             # Borrowed, not owned: see ``_SESSION_OFFSCREENS``.
             self.id_texture = session_offscreen(width, height)
+        if self.use_batched_renderer:
+            self._draw_batched_id(context, node_tree, qmyi, state, view_state,
+                                  mode_state)
+            return
         with self.id_texture.bind():
             fb = gpu.state.active_framebuffer_get()
             fb.clear(color=(0.0, 0.0, 0.0, 1.0))
@@ -655,6 +757,54 @@ class TempDrawManager:
         self.last_id_pass_time = time.perf_counter()
         self.last_id_view_state = view_state
         self.last_id_mode_state = mode_state
+
+    def _draw_batched_id(self, context, project, qmyi, state, view_state,
+                         mode_state) -> None:
+        """Render the neutral pick plan into this region's ID framebuffer."""
+        if self.defer_id_for_transform:
+            self.id_pass_dirty = True
+            return
+        pointed = None
+        if self.hover_pick is not None and isinstance(self.hover_pick[2], SewingOneSide):
+            pointed = int(self.hover_pick[2].global_uuid)
+        snapshot = self.snapshot_source.snapshot(project, qmyi, pointed,
+                                                 self.symmetry_axis is None)
+        plan = self.plan_builder.build(snapshot)
+        self.last_render_plan = plan
+        if plan.pick.entries is not self.pick_entries:
+            # What a pick reads back is what this pass drew. The table is
+            # rebuilt only when the pass drew something new: a view change
+            # redraws the same entries, and resolving thousands of them again
+            # on every pan is what a pick cannot afford.
+            table = {}
+            for pick_id, entry in enumerate(plan.pick.entries):
+                if entry is None:
+                    continue
+                pattern = global_data.get_obj_by_uuid(entry.pattern_uuid, False)
+                element = global_data.get_obj_by_uuid(entry.element_uuid, False)
+                if pattern is not None and element is not None:
+                    table[pick_id] = (pattern, entry.kind,
+                                      int(element.global_uuid))
+            self.pick_table = table
+            self.pick_entries = plan.pick.entries
+        self.pick_of_id = self.pick_table
+        screen_framebuffer = gpu.state.active_framebuffer_get()
+        try:
+            with self.id_texture.bind():
+                framebuffer = gpu.state.active_framebuffer_get()
+                framebuffer.clear(color=(0.0, 0.0, 0.0, 1.0))
+                self.render_adapter.draw(context, plan, id_pass=True)
+        finally:
+            screen_framebuffer.bind()
+            gpu.state.blend_set("ALPHA")
+            gpu.state.line_width_set(1.0)
+            gpu.state.point_size_set(1.0)
+        self.id_pass_dirty = False
+        self.last_id_state = state
+        self.last_id_pass_time = time.perf_counter()
+        self.last_id_view_state = view_state
+        self.last_id_mode_state = mode_state
+        self.defer_id_for_transform = False
 
     def draw_sewing_points(self, shader, project) -> None:
         """Draw the points of every chain a half can be snapped to.
@@ -752,14 +902,12 @@ class TempDrawManager:
     def draw_hover(self, qmyi):
         """Highlight the object under the pointer."""
         shader = self.uniform_color_shader
+        # Whether the object is still there is settled by retire_dead_hover at
+        # the top of the frame, from the identity map. Asking the object for its
+        # index here cost a path_from_id() on every frame and could not have
+        # caught the case it was written for: a freed wrapper takes Blender
+        # down from C, where no exception reaches Python.
         hover_object = qmyi.hover_object
-        if hover_object is not None:
-            try:
-                hover_object.get_index()
-            except Exception as e:
-                console.error("hover_object is invalid! ", e)
-                qmyi.set_hover_object(None)
-                return
         if hover_object is not None and hover_object.global_uuid != -1:
             gpu.matrix.push()
             # The pop must happen on every exit: an unbalanced push leaves
@@ -847,6 +995,132 @@ class TempDrawManager:
             finally:
                 gpu.matrix.pop()
 
+    def _draw_batched_mesh_fills(self, project, qmyi) -> None:
+        """Keep mesh fills in their existing renderer during the migration."""
+        display_mode = qmyi.pattern_display_mode
+        if display_mode == "SOLID":
+            return
+        in_pattern_mode = qmyi.edit_mode == "PATTERN"
+        for pattern in project.patterns:  # one mesh fill source per pattern
+            if not pattern.initialized:
+                pattern.initialize()
+                pattern.initialized = True
+            if pattern.mesh_renderer is None:
+                continue
+            if pattern.mesh_renderer.obj != pattern.mesh_object:
+                pattern.mesh_renderer.start_rendering(pattern.mesh_object)
+            is_selected = in_pattern_mode and pattern.is_selected
+            if display_mode == "MESH":
+                pattern.mesh_renderer.draw_mesh_lines(is_selected)
+            elif display_mode in ("STRESS", "DEBUG"):
+                if not pattern.mesh_renderer.draw_fill_mesh_vertex_colors(display_mode):
+                    pattern.mesh_renderer.draw_fill_mesh(fabric_fill_color(pattern))
+
+    def _draw_batched_dynamic_overlays(self, context, project, qmyi) -> None:
+        """Draw small transient previews that are not part of the cached plan."""
+        if self.uniform_color_shader is None:
+            self.uniform_color_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        shader = self.uniform_color_shader
+        if self.lines:
+            coords = []
+            for line in self.lines:  # one transient segment per tool entry
+                coords.extend((line.p1, line.p2))
+            shader.bind()
+            shader.uniform_float("color", (0.2, 0.8, 0.2, 0.8))
+            batch_for_shader(shader, "LINES", {"pos": coords}).draw(shader)
+
+        if qmyi.edit_mode == "SEWING":
+            self.draw_sewing_points(shader, project)
+            if qmyi.edit_sub_mode == "ADD_SEWING1":
+                # The edge the first click was made on stays highlighted: the
+                # member it was clicked on, not the chain's owner.
+                edge = project.selected_sewing_edge1
+                if edge is not None and edge.renderer is not None:
+                    edge.renderer.draw(color=(0.2, 0.8, 0.8, 1), thickness=10.0,
+                                       pattern=project.selected_sewing_pattern1)
+                self.draw_sewing_direction_preview(context, project)
+
+        if qmyi.edit_mode == "EDGE" and qmyi.edit_sub_mode in ("ADD_VERTEX", "ADD_SPLINE_POINT"):
+            if project.nearest_point is not None and project.nearest_pattern is not None:
+                nearest = PointsRenderer()
+                nearest.add_point(project.patterns[project.nearest_pattern],
+                                  project.nearest_point)
+                nearest.draw(TOOL_POINT_COLOR, 12.0)
+
+        if self.tool_polyline and len(self.tool_polyline) > 1:
+            shader.bind()
+            gpu.state.blend_set("ALPHA")
+            shader.uniform_float("color", TOOL_LINE_COLOR)
+            gpu.state.line_width_set(2.5)
+            batch_for_shader(shader, "LINE_STRIP", {"pos": self.tool_polyline}).draw(shader)
+
+        if self.tool_lines:
+            coords = []
+            for line in self.tool_lines:  # one transient segment per tool entry
+                coords.extend((line.p1, line.p2))
+            shader.bind()
+            shader.uniform_float("color", TOOL_LINE_COLOR)
+            gpu.state.line_width_set(2.5)
+            batch_for_shader(shader, "LINES", {"pos": coords}).draw(shader)
+
+        if self.tool_points:
+            for kind, color, size in (("hover", TOOL_POINT_COLOR, 12.0),
+                                      ("pivot", TOOL_PIVOT_COLOR, 16.0),
+                                      ("target", TOOL_TARGET_COLOR, 16.0)):
+                chosen = [(uuid_value, point) for uuid_value, point, point_kind
+                          in self.tool_points if point_kind == kind]
+                if not chosen:
+                    continue
+                renderer = PointsRenderer()
+                for uuid_value, point in chosen:  # one transient point per tool entry
+                    pattern = global_data.get_obj_by_uuid(uuid_value, check_uuid=False)
+                    if pattern is not None:
+                        renderer.add_point(pattern, point)
+                renderer.draw(color, size)
+
+        for moving_curve in self.moving_curves:
+            moving_curve.renderer.draw_instances(
+                (1, 1, 0, 1), 7, handles=True, handle_color=(0, 1, 0, 1))
+
+        if self.symmetry_axis is not None or self.symmetry_preview:
+            shader.bind()
+            gpu.state.line_width_set(2.0)
+            if self.symmetry_axis is not None:
+                shader.uniform_float("color", (0.12, 0.85, 0.95, 1.0))
+                batch_for_shader(shader, "LINES", {"pos": self.symmetry_axis}).draw(shader)
+            shader.uniform_float("color", TOOL_LINE_COLOR)
+            for path in self.symmetry_preview:  # one transient path per preview
+                batch_for_shader(shader, "LINE_STRIP", {"pos": path}).draw(shader)
+            if self.symmetry_source:
+                shader.uniform_float("color", (0.12, 1.0, 0.38, 1.0))
+                for path in self.symmetry_source:  # one transient source per preview
+                    batch_for_shader(shader, "LINE_STRIP", {"pos": path}).draw(shader)
+            gpu.state.line_width_set(1.0)
+
+    def _draw_batched(self, context, project, qmyi) -> None:
+        """Draw the neutral cached plan and the remaining dynamic overlays."""
+        pointed = None
+        if self.hover_pick is not None and isinstance(self.hover_pick[2], SewingOneSide):
+            pointed = int(self.hover_pick[2].global_uuid)
+        snapshot = self.snapshot_source.snapshot(project, qmyi, pointed,
+                                                 self.symmetry_axis is None)
+        # The mesh and stress fills are the background of the editor, so they
+        # go down before the plan draws an outline over them.
+        self._draw_batched_mesh_fills(project, qmyi)
+        if (snapshot.transform_dirty_pattern_uuids
+                and not snapshot.geometry_dirty_pattern_uuids):
+            static_plan, dynamic_plan = self.plan_builder.build_transform_split(snapshot)
+            self.last_render_plan = dynamic_plan
+            self.render_adapter.draw_plans(
+                context, (static_plan, dynamic_plan), id_pass=False)
+            self.defer_id_for_transform = True
+        else:
+            plan = self.plan_builder.build(snapshot)
+            self.last_render_plan = plan
+            self.render_adapter.draw(context, plan, id_pass=False)
+            self.defer_id_for_transform = False
+        self._draw_batched_dynamic_overlays(context, project, qmyi)
+
     def draw(self, context):
         project: QianyiProject = get_active_node_tree(context)
         if project is None:
@@ -854,6 +1128,7 @@ class TempDrawManager:
         start_time = time.time()
         draw_start_time = start_time
         qmyi = context.scene.qmyi
+        self.retire_dead_hover(qmyi)
 
         if self.tool_points or self.tool_lines or self.tool_polyline:
             active = self.active_tool_id()
@@ -905,6 +1180,15 @@ class TempDrawManager:
                 console.warning(f'{p} is invalid, refreshing...')
                 project.refresh_patterns()
                 break
+
+        if self.use_batched_renderer:
+            self._draw_batched(context, project, qmyi)
+            self.last_edit_mode = qmyi.edit_mode
+            self.draw_hover(qmyi)
+            self.draw_id(context)
+            total_time = time.time() - draw_start_time
+            bpy.context.workspace.status_text_set(f"total time: {total_time * 1000}")
+            return
         # console.info("-------------------")
         # for p in project.patterns:
 

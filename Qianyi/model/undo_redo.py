@@ -19,7 +19,7 @@ def on_undo_redo(_scene, _depsgraph=None):
     Section.link_run += 1
     manager = global_data.temp_draw_manager
     if manager is not None:
-        manager.clear()
+        manager.reset_document()
         manager.tool_owner = ""
         manager.preview_locked = False
         manager.pick_of_id.clear()

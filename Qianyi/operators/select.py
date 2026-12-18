@@ -133,6 +133,11 @@ class NODE_OT_qmyi_select(Operator):
 
     def execute(self, context: Context):
         qmyi = context.scene.qmyi
+        manager = global_data.temp_draw_manager
+        if manager is not None:
+            # An element deleted since the pointer was over it leaves a wrapper
+            # that must not be read.
+            manager.retire_dead_hover(qmyi)
         # The click takes what the hover already resolved. The ID pass belongs to
         # the window's draw callback; redrawing it from here puts every id
         # somewhere else on screen than the frame the pointer was read against,

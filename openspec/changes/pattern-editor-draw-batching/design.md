@@ -31,7 +31,9 @@ each layer and by the deterministic priority of those layers.
   out of Blender in this change.
 - Reproducing the old overlap order. When elements overlap, the new canonical
   layer priority decides which visible color and pick target wins.
-- Replacing the pattern mesh and silhouette implementations in the first pass.
+- Replacing the simulation mesh generation or silhouette implementation in the
+  first pass. Flat pattern mesh fills are included in the render plan because
+  their per-pattern draw calls dominate the measured steady-state frame.
 - Implementing a browser frontend. The neutral plan is the integration
   contract that makes one possible later.
 - Moving hover, tool and moving-curve previews into the batch cache. They keep
@@ -85,13 +87,14 @@ RGBA8 only at draw time.
 
 The visible layer priority is:
 
-1. normal outlines and internal lines
-2. invalid markers, symmetry axes and grain guides
-3. selected outlines and selected edges
-4. normal vertices and spline points
-5. selected handles and selected vertices
-6. sewing sides and selected sewing connectors
-7. sewing snap points
+1. flat pattern mesh fills
+2. normal outlines and internal lines
+3. invalid markers, symmetry axes and grain guides
+4. selected outlines and selected edges
+5. normal vertices and spline points
+6. selected handles and selected vertices
+7. sewing sides and selected sewing connectors
+8. sewing snap points
 
 The ID plan uses mode-specific layers with the same deterministic priority.
 Pattern mode retains its mesh-fill pick layer. Edge mode retains member-specific
@@ -127,6 +130,13 @@ The boolean `need_render_update` remains an input to the Blender source adapter
 until a revision is available, but it is not the batch cache key. File load,
 undo, addon reload and a changed node tree invalidate the document cache.
 
+When only a pattern transform changes during a drag, the builder keeps the
+unchanged pattern slices and builds a small dynamic plan for the moved pattern
+and any sewing that references it. The dynamic plan is drawn after the static
+plan while the ID pass waits for the transform to settle. A stable frame then
+publishes one complete pick plan. This preserves fast drag feedback without
+letting a temporary ID framebuffer select from a previous transform.
+
 GPU batches are owned by the Blender adapter and keyed by the plan revision,
 layer signature and GPU context. The ID texture, pick table and current region
 are keyed per editor region. A global singleton may coordinate drawing, but it
@@ -157,11 +167,11 @@ colors themselves.
 
 ### 8. GPU creation and lifecycle stay in an interactive adapter
 
-The project explicitly has no usable GPU drawing context in background Blender.
-Shader and offscreen tests therefore run in a visible Blender window or another
-frontend context that supplies a GPU context. Pure plan tests run outside
-Blender. Unregister, file load, undo and addon reload discard context-bound GPU
-objects and document-bound pick tables.
+A GPU context is required to create a shader or an offscreen target. Blender
+supplies one in a window, and in a background session once `gpu.init()` has
+been called, so a probe that builds batches runs in either. The pure plan tests
+need no context at all. Unregister, file load, undo and addon reload discard
+context-bound GPU objects and document-bound pick tables.
 
 ## Risks / Trade-offs
 
@@ -181,9 +191,9 @@ objects and document-bound pick tables.
 - **The neutral protocol grows Blender-specific fields** → review every field
   against plain serialization. Blender pointers, RNA paths and GPU objects are
   forbidden in the protocol.
-- **Mesh fill and dynamic overlays remain separate** → expose them as explicit
-  adapter layers so later frontends can add them without coupling the core
-  builder to Blender.
+- **Stress/debug mesh colors and dynamic overlays remain separate** → expose
+  them as explicit adapter layers so later frontends can add them without
+  coupling the core builder to Blender.
 
 ## Migration Plan
 
@@ -202,6 +212,34 @@ objects and document-bound pick tables.
    NumPy as the reference path.
 8. Leave the switch available for one user session. Remove the old path only
    after the session and the automated checks pass.
+
+## Measured results
+
+Measured through the window's own redraw in Blender 5.2, median of 20 frames
+while the view moves. "Editor draw" is what the editor's own draw callback
+costs; the frame is the whole window, start to swap.
+
+Polar_Patterns.blend - 64 patterns, 178 sewings, 372k outline points:
+
+| | old path | batched path |
+| --- | --- | --- |
+| editor draw, view moving, EDGE | 87.8 ms | 5.5 ms |
+| editor draw, view moving, SEWING | 47.4 ms | 12.6 ms |
+| whole window frame, view moving, EDGE | 109.0 ms | 24.1 ms |
+| first frame after a click, EDGE | 94.7 ms | 32.0 ms |
+| first frame after an undo, EDGE | 266 ms | 384 ms |
+
+Tideglass_Qianyi.blend - 20 patterns, 42 sewings:
+
+| | old path | batched path |
+| --- | --- | --- |
+| editor draw, view moving, EDGE | 18.4 ms | 1.4 ms |
+| whole window frame, view moving, EDGE | 42.3 ms | 21.2 ms |
+
+The window with the editor's draw callback removed redraws in 26.3 ms on
+Polar, so what is left of a frame is the rest of the window. A click rebuilds
+only the layers the selection owns: the layers it does not are handed back as
+the same objects, and their GPU batches are reused.
 
 ## Open Questions
 

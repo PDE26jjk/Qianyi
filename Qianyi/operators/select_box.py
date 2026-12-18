@@ -134,6 +134,13 @@ class NODE_OT_qmyi_select_box(Operator):
         id_texture = draw_manager.id_texture
         if id_texture is None:
             return False
+        if draw_manager.defer_id_for_transform:
+            # A pattern is being dragged: what is in the offscreen is the frame
+            # the transform before it drew, so a box would read it against a
+            # view that is gone. Ask for the redraw that settles the pass.
+            if context.area is not None:
+                context.area.tag_redraw()
+            return False
         # The buffer is the one the window's last draw made. The pass belongs to
         # that callback, and redrawing it from here would put every id somewhere
         # else on screen than the frame these pixels are read against.

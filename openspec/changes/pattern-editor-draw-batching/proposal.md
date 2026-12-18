@@ -1,8 +1,9 @@
 ## Why
 
-The pattern editor spends about 56 ms per redraw while the view moves on a
-64-pattern project. The cost comes mostly from per-object GPU work and from
-the editor being tied directly to Blender's renderer. This prevents the editor
+The pattern editor spends about 88 ms per redraw while the view moves in edge
+mode on a 64-pattern project, and 109 ms for the whole window frame that
+contains it. The cost comes mostly from per-object GPU work and from the
+editor being tied directly to Blender's renderer. This prevents the editor
 from scaling with large projects and makes a future browser or alternate
 frontend expensive to build.
 
@@ -27,9 +28,9 @@ frontend expensive to build.
 - Keep the pick table in the neutral plan. Blender may use an ID framebuffer,
   while another frontend may use the same logical targets with its own GPU or
   CPU hit testing.
-- Keep mesh fill, silhouette, tool previews and hover previews outside the
-  first batch-builder scope, but expose adapter boundaries so they can consume
-  the same neutral render protocol later.
+- Batch flat pattern mesh fills through the same neutral plan. Keep silhouette,
+  stress/debug mesh coloring, tool previews and hover previews behind explicit
+  adapter boundaries during the first pass.
 - Keep the old Blender path behind a migration switch until the new path has
   passed the interaction and performance checks.
 

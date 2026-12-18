@@ -251,6 +251,8 @@ class SewingRenderer(BaseRenderer):
         self.batch_edges1 = None
         self.batch_edges2 = None
         self.batch_stitch_lines = None
+        self.render_points1 = None
+        self.render_points2 = None
         self.sewing_uuid = sewing.global_uuid
 
     @property
@@ -290,12 +292,25 @@ class SewingRenderer(BaseRenderer):
                                               {"pos": points})
                              for points in render_points2]
         self.batch_stitch_lines = None
+        self.render_points1 = render_points1
+        self.render_points2 = render_points2
+
+    def ensure_stitch_lines(self):
+        """The connector lines, built the first time a selected seam shows them.
+
+        Only a selected seam draws them, so building them for every seam of a
+        project is work no frame looks at: on a 178 seam project it is about
+        300 ms of the first frame in sewing mode.
+        """
+        if self.batch_stitch_lines is not None:
+            return self.batch_stitch_lines
+        points1, points2 = self.render_points1, self.render_points2
         p1 = self.sewing.pattern1
         p2 = self.sewing.pattern2
-        if not render_points1 or not render_points2 or p1 is None or p2 is None:
+        if not points1 or not points2 or p1 is None or p2 is None:
             # A seam whose pattern is gone has nothing to draw; the seam is what
             # the editor drops, this only keeps the frame alive until it does.
-            return
+            return None
         # Both sides are drawn as their polylines whatever their direction:
         # calc_sewing_side_render_points normalises the sampling order, so the
         # drawn polyline cannot carry the direction. The correspondence is
@@ -303,8 +318,9 @@ class SewingRenderer(BaseRenderer):
         # the order the spans were created in.
         self.batch_stitch_lines = batch_for_shader(
             self.shader, 'LINES',
-            {"pos": stitch_connector_points(p1, render_points1, p2, render_points2)},
+            {"pos": stitch_connector_points(p1, points1, p2, points2)},
         )
+        return self.batch_stitch_lines
 
     def draw(self, dashed_line=False, alpha=1.0):
         """Draw the remaining spans even when one side needs repair."""
@@ -333,7 +349,7 @@ class SewingRenderer(BaseRenderer):
         # Only the selected sewing shows how the two sides correspond; drawing
         # them for every chain turned the view into a mesh and made the selected
         # one impossible to pick out.
-        if dashed_line and self.batch_stitch_lines is not None:
+        if dashed_line and self.ensure_stitch_lines() is not None:
             previous_width = gpu.state.line_width_get()
             gpu.state.line_width_set(STITCH_LINE_WIDTH)
             self.update_model_matrix(Matrix.Identity(4))

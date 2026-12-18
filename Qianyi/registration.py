@@ -60,8 +60,7 @@ def refresh_identities_on_load(_dummy=None):
     if manager is not None:
         # A loaded file names its elements afresh, so the buffer the last
         # session drew says nothing about the one that is open now.
-        manager.id_pass_dirty = True
-        manager.last_id_state = None
+        manager.reset_document()
     for scene in bpy.data.scenes:  # The first hover may run in a read-only context.
         scene.qmyi.get_temp_data()
     # Materialize session slots before any read-only drawing or picking callback.
@@ -122,6 +121,7 @@ def unregister_full():
     # tearing down its registered add-on state.
     global_data.renderer_cache.clear()
     global_data.parent_uuid2obj.clear()
+    global_data.parent_place.clear()
     if release_simulation_before_load in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(release_simulation_before_load)
     if refresh_identities_on_load in bpy.app.handlers.load_post:

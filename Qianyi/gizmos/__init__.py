@@ -23,6 +23,8 @@ def register():
 
 
 def unregister():
+    if global_data.temp_draw_manager is not None:
+        global_data.temp_draw_manager.reset_document()
     view3d_overlay.unregister()
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

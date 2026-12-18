@@ -188,6 +188,12 @@ class Sewing(PropertyGroup, ModelData, Selectable):
         default=(1., 1, 1),
         size=3,
     )
+    # How many times this seam's drawn spans have been brought up to date. A
+    # consumer that keeps its own copy of them compares this instead of the
+    # dirty flag: an operator that refreshes the seam itself clears the flag,
+    # and a consumer that only watched the flag would keep drawing what the
+    # seam looked like before.
+    render_revision: IntProperty(name="renderRevision", default=0)
 
     def get_side1(self):
         if len(self.sides) < 1:
@@ -235,8 +241,14 @@ class Sewing(PropertyGroup, ModelData, Selectable):
         self.forget_uuid()
 
     def update(self):
+        """Bring this seam's drawn spans up to date.
+
+        Returns the two polylines it walked, one list per side, or None when
+        the seam was already up to date. A caller that draws the seam from its
+        own geometry takes them instead of walking every span a second time.
+        """
         if not self.need_render_update:
-            return
+            return None
         # The points are read before the flag is cleared: a side whose spans
         # cannot be walked (`calc_sewing_side_render_points` refuses one that
         # leaves an open chain, say) leaves the mark standing, so the next frame
@@ -245,6 +257,7 @@ class Sewing(PropertyGroup, ModelData, Selectable):
         render_points1 = calc_sewing_side_render_points(self.side1)
         render_points2 = calc_sewing_side_render_points(self.side2)
         self.need_render_update = False
+        self.render_revision += 1
         if global_data.renderers_enabled and (self.renderer is None
                                               or not self.renderer.bound_to(self)):
             from ..gizmos.sewing_renderer import SewingRenderer
@@ -253,6 +266,7 @@ class Sewing(PropertyGroup, ModelData, Selectable):
         self.side2.sewing = self
         if global_data.renderers_enabled:
             self.renderer.update_batch_edges(render_points1, render_points2)
+        return render_points1, render_points2
 
     def get_stitch_data(self):
         """This seam's payload entry: its two patterns and its stitch pairs.

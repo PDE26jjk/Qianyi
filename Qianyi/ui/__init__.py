@@ -13,7 +13,8 @@ from .panels.uv import IMAGE_PT_qmyi_pattern_uv
 from .panels.projects import QY_PT_qmyi_projects, QY_UL_ProjectList
 from .panels.silhouette import QY_PT_silhouette
 from .panels_3d.simulation import QY_PT_simulation, SimulationNextNframesOperator, SimulationToNframesOperator
-from .panels_3d.simulation_object import QY_PT_simulation_object, SimulationDataRefreshOperator
+from .panels_3d.simulation_object import (QY_PT_simulation_object, SimulationDataRefreshOperator,
+                                         QMYI_OT_reset_pattern_simulation, QMYI_OT_zero_pattern_layers)
 from .panels_3d import simulation_params
 from .panels_3d.overlays import QY_PT_view3d_overlays
 
@@ -40,6 +41,8 @@ classes = [
     SimulationDataRefreshOperator,
     SimulationNextNframesOperator,
     SimulationToNframesOperator,
+    QMYI_OT_reset_pattern_simulation,
+    QMYI_OT_zero_pattern_layers,
     QY_PT_simulation_object,
     QY_PT_view3d_overlays,
     *simulation_params.classes,

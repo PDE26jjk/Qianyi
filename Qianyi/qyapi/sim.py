@@ -662,6 +662,30 @@ def invalidate_pattern_state(pattern, scene):
     console.warning(_session.last_error)
 
 
+def _begin_pattern_edit(scene):
+    """Stop all frame writers before editing the displayed pose or layer order."""
+    _require_synced()
+    settings = scene.qmyi.simulation
+    for field in ("enable_free_simulation", "simulation_with_animation", "play_frame_cache"):
+        if getattr(settings, field):
+            setattr(settings, field, False)
+    _discard_payload(keep_colors=True)
+
+
+def _restore_rest_pose(obj):
+    """Copy the full local rest coordinates without replacing the shape key."""
+    mesh = obj.data
+    keys = mesh.shape_keys.key_blocks if mesh.shape_keys is not None else None
+    if keys is None or "QYSim" not in keys or "QYBasis" not in keys:
+        return False
+    rest = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    keys["QYBasis"].data.foreach_get("co", rest)
+    keys["QYSim"].data.foreach_set("co", rest)
+    mesh.update()
+    simulation_manager.colored_objects.discard(obj.name)
+    return True
+
+
 def reset():
     """Discard the simulated positions and go back to the rest pose.
 
@@ -673,16 +697,8 @@ def reset():
     refresh_all_uuids()
     cleared = 0
     for obj in participation_objects():  # loop: one shape-key write per object
-        mesh = obj.data
-        keys = mesh.shape_keys.key_blocks if mesh.shape_keys is not None else None
-        if keys is None or "QYSim" not in keys or "QYBasis" not in keys:
-            continue
-        count = len(mesh.vertices) * 3
-        rest = np.empty(count, dtype=np.float32)
-        keys["QYBasis"].data.foreach_get("co", rest)
-        keys["QYSim"].data.foreach_set("co", rest)
-        mesh.update()
-        cleared += 1
+        if _restore_rest_pose(obj):
+            cleared += 1
 
     summary = status()
     _session.clear()

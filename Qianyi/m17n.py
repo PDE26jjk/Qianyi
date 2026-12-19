@@ -1871,6 +1871,46 @@ translations_tuple = (
         ("zh_HANS", "恢复牵衣的求解器默认设置", (False, ())),
     ),
     (
+        ("Operator", "Reset Active Pattern"),
+        (("bpy.types.QMYI_OT_reset_pattern_simulation",), ()),
+        ("zh_HANS", "复位当前版片", (False, ())),
+    ),
+    (
+        ("*", "Stop simulation and cache playback, then copy QYBasis to QYSim only on the active pattern"),
+        (("bpy.types.QMYI_OT_reset_pattern_simulation",), ()),
+        ("zh_HANS", "停止模拟和缓存回放，只将当前版片的 QYBasis 坐标复制到 QYSim", (False, ())),
+    ),
+    (
+        ("*", "After fitting, zero cloth layers"),
+        (("Qianyi/ui/panels_3d/simulation_object.py:109",), ()),
+        ("zh_HANS", "定型后建议将布料碰撞层归零", (False, ())),
+    ),
+    (
+        ("Operator", "Zero Project Cloth Layers"),
+        (("bpy.types.QMYI_OT_zero_pattern_layers",), ()),
+        ("zh_HANS", "本工程所有版片碰撞层归零", (False, ())),
+    ),
+    (
+        ("*", "Stop simulation and cache playback and set all cloth layers in this project to zero. Keep poses and collider layers"),
+        (("bpy.types.QMYI_OT_zero_pattern_layers",), ()),
+        ("zh_HANS", "停止模拟和缓存回放，将本工程所有版片的碰撞层设为零，保留当前形态和碰撞体层级", (False, ())),
+    ),
+    (
+        ("*", "Sync or discard pending simulation results first"),
+        (("Qianyi/ui/panels_3d/simulation_object.py:26",), ()),
+        ("zh_HANS", "请先同步或丢弃待写回的模拟结果", (False, ())),
+    ),
+    (
+        ("*", "The pattern needs an editable, single-user mesh"),
+        (("Qianyi/ui/panels_3d/simulation_object.py:43",), ()),
+        ("zh_HANS", "需要可编辑且未与其他物体共用的版片网格", (False, ())),
+    ),
+    (
+        ("*", "The pattern needs editable QYBasis and QYSim keys"),
+        (("Qianyi/ui/panels_3d/simulation_object.py:47",), ()),
+        ("zh_HANS", "需要可编辑的 QYBasis 和 QYSim 形态键", (False, ())),
+    ),
+    (
         ("Operator", "Reset UV"),
         (("bpy.types.QMYI_OT_reset_pattern_uv",), ()),
         ("zh_HANS", "重置 UV", (False, ())),

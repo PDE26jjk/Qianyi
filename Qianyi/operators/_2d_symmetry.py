@@ -1,7 +1,7 @@
 """Symmetry controls and previews for the pattern editor."""
 import bpy
 import numpy as np
-from bpy.props import EnumProperty
+from bpy.props import BoolProperty, EnumProperty
 from bpy.utils import register_classes_factory
 
 from .. import global_data
@@ -104,12 +104,14 @@ class NODE_OT_pattern_symmetry(Operator2DBase):
     bl_label = "Symmetric Edit"
     bl_options = {'UNDO', 'BLOCKING'}
 
+    use_active_pattern: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
     axis: EnumProperty(items=[('X', "X", "Horizontal, top and bottom"),
                               ('Y', "Y", "Vertical, left and right"),
                               ('OFF', "Off", "Keep the complete outline and stop reflecting edits")])
 
     def invoke(self, context, event):
-        self.pattern = target(context)
+        # Sidebar controls belong to the list row even if a different pattern is selected.
+        self.pattern = get_active_node_tree(context).active_pattern if self.use_active_pattern else target(context)
         if self.pattern is None:
             self.report({'WARNING'}, "Select a pattern first")
             return {'CANCELLED'}

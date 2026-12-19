@@ -2673,6 +2673,171 @@ translations_tuple = (
     (("*", "Drag follow"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "拖拽跟随强度", (False, ()))),
     (("*", "Apply Fitting Preset"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "应用试穿预设", (False, ()))),
     (("*", "External solver settings"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "由外部控制求解设置", (False, ()))),
+    (
+        ("*", "Edges"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "边数", (False, ())),
+    ),
+    (
+        ("*", "Points"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "点数", (False, ())),
+    ),
+    (
+        ("*", "Total length"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "选中边总长", (False, ())),
+    ),
+    (
+        ("*", "Control point"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "控制点", (False, ())),
+    ),
+    (
+        ("*", "Vertex"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "顶点", (False, ())),
+    ),
+    (
+        ("*", "Local X"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "局部 X", (False, ())),
+    ),
+    (
+        ("*", "Local Y"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "局部 Y", (False, ())),
+    ),
+    (
+        ("*", "Internal line"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "内部线", (False, ())),
+    ),
+    (
+        ("*", "Straight"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "直线", (False, ())),
+    ),
+    (
+        ("*", "Bézier"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "贝塞尔曲线", (False, ())),
+    ),
+    (
+        ("*", "Spline"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "样条曲线", (False, ())),
+    ),
+    (
+        ("*", "Line segments"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "线段数", (False, ())),
+    ),
+    (
+        ("*", "Line length"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "整线长度", (False, ())),
+    ),
+    (
+        ("*", "Hole"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "孔洞", (False, ())),
+    ),
+    (
+        ("*", "Closed line"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "闭合线", (False, ())),
+    ),
+    (
+        ("*", "Open line"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "开放线", (False, ())),
+    ),
+    (
+        ("*", "Incomplete sewing"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "缝线不完整", (False, ())),
+    ),
+    (
+        ("*", "Length"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "长度", (False, ())),
+    ),
+    (
+        ("*", "Spans"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "缝纫段数", (False, ())),
+    ),
+    (
+        ("*", "Ratio B / A"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "长度比 B / A", (False, ())),
+    ),
+    (
+        ("*", "Difference B − A"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "长度差 B − A", (False, ())),
+    ),
+    (
+        ("*", "Length unavailable"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "长度暂不可用", (False, ())),
+    ),
+    (
+        ("*", "Sewings"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "缝线数", (False, ())),
+    ),
+    (
+        ("*", "Selected sides"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "选中侧数", (False, ())),
+    ),
+    (
+        ("Operator", "Reverse selected sides"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "反转选中侧", (False, ())),
+    ),
+    (
+        ("*", "Nothing selected"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "未选中元素", (False, ())),
+    ),
+    (
+        ("*", "Outline length"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "轮廓周长", (False, ())),
+    ),
+    (
+        ("*", "Internal lines"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "内部线数", (False, ())),
+    ),
+    (
+        ("*", "Selection unavailable"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "选中元素暂不可用", (False, ())),
+    ),
+    (
+        ("*", "Mixed"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "混合", (False, ())),
+    ),
+    (
+        ("*", "Forward"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "正向", (False, ())),
+    ),
+    (
+        ("*", "Reverse"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "反向", (False, ())),
+    ),
+    (
+        ("*", "Direction"),
+        (("Qianyi/ui/panels/entities.py",), ()),
+        ("zh_HANS", "方向", (False, ())),
+    ),
 )
 
 translations_dict = {}

@@ -128,14 +128,10 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
     def draw(self, context):
         layout = self.layout
         project = get_active_node_tree(context)
-        row = layout.row()
         if project is None:
             return
-        # box = layout.box()
-        pattern = None
-        if project.active_pattern_index < len(project.patterns):
-            pattern = project.patterns[project.active_pattern_index]
-        else:
+        pattern = project.active_pattern
+        if pattern is None:
             return
         if get_obj_by_uuid(pattern.global_uuid) is None:
             return
@@ -147,19 +143,22 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
         col = layout.column(align=False)
         col.prop(pattern, "rotation")
         col.prop(pattern, "grain_dir")
-        col.prop(pattern, "pressure")
         col.prop(pattern, "simulation_state")
         if pattern.simulation_state == 'STIFFENED':
             col.prop(pattern, "stiffness_scale")
         col.prop(context.scene.qmyi, "show_grain_dir")
-        row = layout.row(align=True)
-        row.operator_context = 'INVOKE_REGION_WIN'
-        row.label(text="Symmetry")
         axis = pattern.sketch.symmetry_axis if pattern.sketch else 'OFF'
-        for value in ('X', 'Y'):  # One button per editor axis.
-            row.operator("qmyi.pattern_symmetry", text=value, depress=axis == value).axis = value
         if axis != 'OFF':
-            row.operator("qmyi.pattern_symmetry", text="Off").axis = 'OFF'
+            row = layout.row(align=True)
+            row.operator_context = 'INVOKE_REGION_WIN'
+            row.label(text="Symmetry")
+            for value in ('X', 'Y'):  # One button per editor axis.
+                op = row.operator("qmyi.pattern_symmetry", text=value, depress=axis == value)
+                op.axis = value
+                op.use_active_pattern = True
+            op = row.operator("qmyi.pattern_symmetry", text="Off")
+            op.axis = 'OFF'
+            op.use_active_pattern = True
 
         box = layout.box()
         box.label(text="Outline", icon="ERROR" if pattern.is_invalid else 'INFO')

@@ -54,7 +54,10 @@ class NODE_OT_qmyi_context_menu(Operator):
                 layout.operator_context = 'INVOKE_DEFAULT'
                 layout.operator("qmyi.pattern_symmetry", text="Symmetry X (Top / Bottom)").axis = 'X'
                 layout.operator("qmyi.pattern_symmetry", text="Symmetry Y (Left / Right)").axis = 'Y'
-                layout.operator("qmyi.pattern_symmetry", text="Disable Symmetry").axis = 'OFF'
+                from ._2d_symmetry import target
+                from ..model.symmetry import enabled
+                if enabled(target(context)):
+                    layout.operator("qmyi.pattern_symmetry", text="Disable Symmetry").axis = 'OFF'
             if qmyi.edit_mode == "EDGE":
                 layout.label(text="edge",)
                 # Named explicitly: the operator asks for Blender's redo panel

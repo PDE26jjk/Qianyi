@@ -251,6 +251,7 @@ class SimulationManager:
         # A fresh mesh has a Color attribute too, so this set - not the
         # attribute - is what tells the display modes that there is data.
         self.colored_objects = set()
+        self._frame_rgba = None
         # Pacing of the last frames: (simulated seconds, wall seconds) per
         # frame, averaged for the 3D viewport's HUD.
         self.frame_times = deque(maxlen=12)
@@ -353,28 +354,33 @@ class SimulationManager:
         console_print("simulation", self.run_count, ": ", time2 * 1000)
 
     def apply_simulation_data(self, vertices_data, debug_colors=None):
-        nb_all_v = 0
-        for i, data in enumerate(self.simulated_objects):
-            if self.simulated_objects[i]['object_type'] > 0:
+        # Blender's bulk setters need contiguous float32 buffers. Pack
+        # the entire frame once, then pass views for individual panels.
+        vertices = np.ascontiguousarray(vertices_data, dtype=np.float32).reshape(-1)
+        rgba = None
+        if debug_colors is not None:
+            rgb = np.asarray(debug_colors, dtype=np.float32).reshape(-1, 3)
+            if self._frame_rgba is None or len(self._frame_rgba) != len(rgb):
+                self._frame_rgba = np.empty((len(rgb), 4), dtype=np.float32)
+                self._frame_rgba[:, 3] = 1.0
+            rgba = self._frame_rgba
+            rgba[:, :3] = rgb
+
+        start = 0
+        for data in self.simulated_objects:
+            if data['object_type'] > 0:
                 break
-            obj = self.simulated_objects[i]['obj']
+            obj = data['obj']
             mesh = obj.data
+            end = start + len(mesh.vertices)
             shape_key = mesh.shape_keys.key_blocks['QYSim']
-            num_vertices = len(mesh.vertices)
-            vertices_local = vertices_data[nb_all_v * 3: (nb_all_v + num_vertices) * 3]
-            shape_key.points.foreach_set("co", vertices_local)
-            if debug_colors is not None:
-                colors = debug_colors[nb_all_v * 3: (nb_all_v + num_vertices) * 3].reshape(-1, 3)
-                color_attributes = mesh.color_attributes
-                color_name = 'Color'
-                if color_name in color_attributes:
-                    color_attribute = color_attributes[color_name]
-                    colors_4d = np.zeros((colors.shape[0], 4))
-                    colors_4d[:, :3] = colors
-                    colors_4d[:, 3] = 1.0
-                    color_attribute.data.foreach_set("color", colors_4d.ravel())
+            shape_key.points.foreach_set("co", vertices[start * 3:end * 3])
+            if rgba is not None:
+                color = mesh.color_attributes.get('Color')
+                if color is not None:
+                    color.data.foreach_set("color", rgba[start:end].reshape(-1))
                     self.colored_objects.add(obj.name)
-            nb_all_v += num_vertices
+            start = end
             mesh.update()
 
     def has_simulation_frame(self, obj):

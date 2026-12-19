@@ -62,6 +62,14 @@ def _index(rows, path, required=True):
     return result
 
 
+def _rest(row, at, *, fold=False, shorten=False):
+    if fold:
+        _number(row.get("fold_angle_rad", 0), at + ".fold_angle_rad", -np.float32(np.pi), np.float32(np.pi))
+    if shorten:
+        _number(row.get("shortening", 0), at + ".shortening", -np.finfo(np.float32).max,
+                float(np.nextafter(np.float32(1), np.float32(0))))
+
+
 def _path(path, label, outline=False):
     _keys(path, label, "id vertices edges closed hole source")
     closed = path.get("closed", outline)
@@ -76,7 +84,9 @@ def _path(path, label, outline=False):
     order = []
     for i, edge in enumerate(edges.values()):  # Each curve kind has different control fields.
         at = f"{label}.edges[{i}]"
-        _keys(edge, at, "id label ends kind handles types points sewable source")
+        _keys(edge, at, "id label ends kind handles types points sewable source fold_angle_rad shortening")
+        _rest(edge, at, fold=True, shorten=True)
+        _check(not (outline or hole) or not edge.get("fold_angle_rad"), at, "cannot fold a boundary")
         ends = edge.get("ends")
         _check(isinstance(ends, list) and len(ends) == 2 and
                all(type(v) is int and 0 <= v < n for v in ends), at + ".ends", "invalid indices")
@@ -117,7 +127,8 @@ def _path(path, label, outline=False):
 
 
 def _side(side, label, patterns, paths):
-    _keys(side, label, "pattern spans source")
+    _keys(side, label, "pattern spans source shortening")
+    _rest(side, label, shorten=True)
     pid = side.get("pattern")
     _check(_str(pid) and pid in patterns, label + ".pattern", "unknown instance")
     sketch = paths[patterns[pid]["sketch"]]
@@ -203,7 +214,8 @@ def _validate(doc):
                    at, "expected invertible affine placement")
     for key, seam in seams.items():  # Ordered spans are records of variable length.
         at = "sewings." + key
-        _keys(seam, at, "id a b color source")
+        _keys(seam, at, "id a b color source fold_angle_rad")
+        _rest(seam, at, fold=True)
         if "color" in seam:
             rgb = _array(seam["color"], (3,), at+".color")
             _check(rgb.min() >= 0 and rgb.max() <= 1, at, "invalid RGB")

@@ -1,7 +1,7 @@
 import bpy
+from bpy.app.translations import pgettext_iface as tr
 from bpy.types import Context
 
-from ...global_data import get_obj_by_uuid
 from ...utilities.node_tree import get_active_node_tree
 from ...declarations import Panels,Operators
 from ...model.pattern import VALIDITY_UNKNOWN
@@ -18,16 +18,12 @@ class QY_PT_patterns(NODE_PT_qmyi_base):
 
     def draw(self, context: Context):
         layout = self.layout
-        # qmyi = context.scene.qmyi
         row = layout.row(align=False)
         project = get_active_node_tree(context)
         if project is None:
-            row.label("No project editing")
+            row.label(text="No project editing")
             return
-        # box = layout.box()
-        pattern = None
-        if project.active_pattern_index < len(project.patterns):
-            pattern = project.patterns[project.active_pattern_index]
+        pattern = project.active_pattern
         col = row.column(align=True)
         col.template_list(QY_UL_PatternList.__name__, "Patterns", project, "patterns", project, "active_pattern_index", rows=4)
         col = row.column(align=True)
@@ -42,6 +38,16 @@ class QY_PT_patterns(NODE_PT_qmyi_base):
         subrow = col.row(align=True)
         subrow.enabled = pattern is not None and filter_name[None] == ""
         subrow.operator(Operators.ChangePatternOrder, text="", icon="TRIA_DOWN").move_up = False
+
+        actions = layout.column(align=True)
+        actions.enabled = bool(project.patterns)
+        pending = sum(p.mesh_pending for p in project.patterns)  # Per-instance mesh state.
+        if pending:
+            actions.operator(Operators.GenerateAllMesh, text=f"{tr('Rebuild Pending')} ({pending})", translate=False,
+                             icon="FILE_REFRESH").pending_only = True
+        actions.operator(Operators.GenerateAllMesh, text="Rebuild All", icon="MESH_GRID").pending_only = False
+        actions.operator(Operators.RemoveAllSimulationData, text="Remove All Simulation Data",
+                         icon="TRASH")
 
 
 class QY_PT_patterns_default(NODE_PT_qmyi_base):
@@ -133,8 +139,6 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
         pattern = project.active_pattern
         if pattern is None:
             return
-        if get_obj_by_uuid(pattern.global_uuid) is None:
-            return
 
         col = layout.column(align=True)
         col.prop(pattern, "granularity")
@@ -143,6 +147,15 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
         col = layout.column(align=False)
         col.prop(pattern, "rotation")
         col.prop(pattern, "grain_dir")
+        # Pattern.fabric can create a default fabric. A draw must only read live rows.
+        fabric = next((f for f in project.fabrics if f.global_uuid == pattern.fabric_uuid), None)
+        if fabric is None and pattern.fabric_uuid == -1 and project.fabrics:
+            fabric = project.fabrics[0]
+        if fabric is not None:
+            row = col.row(align=True)
+            row.label(text="Shared fabric color")
+            row.prop(fabric, "color", text="")
+            col.label(text=fabric.name, icon="MATERIAL", translate=False)
         col.prop(pattern, "simulation_state")
         if pattern.simulation_state == 'STIFFENED':
             col.prop(pattern, "stiffness_scale")
@@ -164,13 +177,6 @@ class QY_PT_patternProperty(NODE_PT_qmyi_base):
         box.label(text="Outline", icon="ERROR" if pattern.is_invalid else 'INFO')
         box.prop(context.scene.qmyi, "interactive_self_intersection_check")
         box.prop(context.scene.qmyi, "auto_rebuild_mesh")
-        pending = sum(p.mesh_pending for p in project.patterns)  # One flag per RNA pattern.
-        if pending:
-            box.label(text=f"Pending meshes: {pending}", icon="INFO")
-        action = box.operator(Operators.GenerateAllMesh,
-                              text="Rebuild Pending" if pending else "Rebuild All",
-                              icon="FILE_REFRESH")
-        action.pending_only = bool(pending)
         if not context.scene.qmyi.interactive_self_intersection_check:
             box.label(text="interactive edits are not checked")
         if pattern.is_invalid:

@@ -99,6 +99,11 @@ def merge_runs(pattern) -> dict:
                       float(np.mean([point.co[1] for point in run_points])))
             keep, gone = point_at(start), point_at(last)
             arriving = None if start == 0 and not is_loop else edges[(start - 1) % count]
+            removed = [edges[i % count] for i in range(start, last)]
+            involved = [e for e in [arriving, *removed, leaving] if e is not None]
+            if (any(e.fold_angle or e.shortening for e in removed)
+                    and len({(e.fold_angle, e.shortening) for e in involved}) > 1):
+                raise geometry.GeometryRefused("Resolve conflicting rest settings before merging")
             merges.append({
                 "keep_uuid": int(keep.global_uuid),
                 "centre": centre,

@@ -2,7 +2,7 @@ import math
 import re
 
 import numpy as np
-from bpy.props import FloatVectorProperty, CollectionProperty, EnumProperty, IntVectorProperty
+from bpy.props import FloatProperty, FloatVectorProperty, CollectionProperty, EnumProperty, IntVectorProperty
 from bpy.types import PropertyGroup
 from bpy.utils import register_classes_factory
 
@@ -60,8 +60,20 @@ HandleType = [
 ]
 
 
+def rest_changed(item, context):
+    """Invalidate direct RNA edits without adding a per-edge scan to every solver step."""
+    tree = item.id_data
+    tree.rest_revision += 1
+
+
 class Edge2D(PropertyGroup, ModelData, Selectable):
     # type: EnumProperty(name="edgeType", items=EdgeType, default="BESSEL")
+    fold_angle: FloatProperty(name="Fold angle", subtype='ANGLE', options=set(), update=rest_changed)
+    shortening: FloatProperty(name="Shortening", options=set(), update=rest_changed)
+
+    def copy_rest(self, source):
+        self.fold_angle, self.shortening = source.fold_angle, source.shortening
+
     vertex_index: IntVectorProperty(name="vertexIndex", size=2, default=(0, 0))
     handles: CollectionProperty(name="handles", type=Vertex2D, )
     handle1_type: EnumProperty(name="handle1Type", items=HandleType, default="VECTOR")

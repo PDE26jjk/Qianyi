@@ -175,6 +175,13 @@ def remove_points(pattern, keys, *, merge=False, cursor=0):
                     merged = True
                     center = np.mean([shape.points[k] for k in run], axis=0)
                     last = (i + len(run) - 1) % len(ids)
+                    lost = [chain.edges[k % len(ids)] for k in range(i, i + len(run) - 1)]
+                    adjacent = ([chain.edges[i-1]] if i or chain.loop else [])
+                    if last < len(chain.edges):
+                        adjacent.append(chain.edges[last])
+                    if (any(e.fold_angle or e.shortening for e in lost)
+                            and len({(e.fold_angle, e.shortening) for e in lost + adjacent}) > 1):
+                        raise GeometryRefused("Resolve conflicting rest settings before merging")
                     if i or chain.loop:
                         shape.points[chain.edges[i-1].ids[-2]] += center - shape.points[key]
                     if last < len(chain.edges):
@@ -190,6 +197,10 @@ def remove_points(pattern, keys, *, merge=False, cursor=0):
         for i, j in zip(kept, kept[1:]+(kept[:1] if chain.loop else [])):
             # A deleted run leaves the incoming edge and the outgoing endpoint.
             edge = leaving.get(i, chain.edges[i])
+            if not merge and (j - i) % len(ids) > 1:
+                spliced = (chain.edges + chain.edges)[i:i + (j - i) % len(ids)]
+                if len({(e.fold_angle, e.shortening) for e in spliced}) > 1:
+                    raise GeometryRefused("Resolve conflicting rest settings before joining segments")
             edge.ids[0], edge.ids[-1] = ids[i], ids[j]
             controls = edge.ids[2:-2]
             if merge:

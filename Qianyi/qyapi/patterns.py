@@ -203,6 +203,8 @@ def remove_point(name, index, allow_crossing=False, project=None):
     if len(pattern.edges) - 1 < 3:
         raise QyapiError(f"{pattern.name!r} would be left with fewer than three edges")
     previous_edge, next_edge, previous_index, next_index = _edges_at_vertex(pattern, index)
+    if previous_edge.shortening != next_edge.shortening:
+        raise QyapiError("Resolve different shortening values before merging", code="REST_CONFLICT")
     for line in pattern.internal_lines:  # loop: internal lines have their own indices
         for edge in line.edges:
             if index in (int(edge.vertex_index[0]), int(edge.vertex_index[1])):
@@ -382,11 +384,14 @@ def remove_internal_line(name, index, project=None):
     members = _chain_members(pattern)
     if sym.enabled(pattern):
         return _symmetric_write(pattern, "remove_internal_line", lambda: edits.remove_line(pattern, index))
+    lost_rest = [edge.global_uuid for edge in pattern.internal_lines[index].edges
+                 if edge.fold_angle or edge.shortening]
     removed = {edge.global_uuid for edge in pattern.internal_lines[index].edges}
     _write_all(members, lambda member: _drop_internal_line(member, index))
     dropped = project.drop_spans_on_edges(removed)
     address.write_done(f"remove an internal line of {pattern.name}")
     entry = _edit_result(pattern, "remove_internal_line")
+    entry["removed_rest_edges"] = lost_rest
     entry["dropped_spans"] = len(dropped)
     entry["removed_spans"] = dropped
     entry["internal_lines"] = len(pattern.internal_lines)
@@ -504,7 +509,14 @@ def detach(name, project=None):
     """
     project = address.project_or_refuse(project)
     pattern = address.pattern_or_refuse(project, name)
+    was_linked = len(pattern.sketch_members()) > 1
+    if was_linked:
+        from . import sim
+        sim._require_idle()
     report = pattern.detach()
+    if was_linked:
+        sim._discard_payload()
+        address.refresh()
     address.write_done(f"detach pattern {pattern.name}")
     return address.jsonify(report)
 
@@ -725,6 +737,7 @@ def _split_edge(pattern, edge_index, point):
     edge.vertex_index[1] = new_index
     new_edge = pattern.edges.add()
     new_edge.get_temp_data()
+    new_edge.copy_rest(pattern.edges[edge_index])
     new_edge.vertex_index[0] = new_index
     new_edge.vertex_index[1] = end_index
     new_edge.set_curve("straight")
@@ -1091,3 +1104,38 @@ def update_spec(name, sketch, project=None):
             raise
         return _summary(panel,None)
     return _tool(name,tree.name,"update sketch",apply)
+
+
+@address.authoring
+def set_edge_rest(name, edge, *, path=0, fold_angle_rad=None, shortening=None,
+                  whole_line=False, project=None):
+    """Set material rest values by edge index, label or reference. Path 0 is the outline.
+
+    Internal paths start at 1. Positive shortening is a fraction, positive folds
+    turn toward the material front. Zero clears a field. All sketch readers share the edit.
+    """
+    from . import refs, _rest
+    tree = address.project_or_refuse(project)
+    p = address.pattern_or_refuse(tree, name)
+    if isinstance(edge, dict):
+        refs._project(edge, tree)
+        if edge.get("pattern_id") != p.global_uuid:
+            raise QyapiError("Wrong edge owner", code="STALE_REFERENCE")
+        located = refs.resolve(edge)
+        if path and path != located["path"]:
+            raise QyapiError("Reference belongs to a different path", code="STALE_REFERENCE")
+        path, edge = located["path"], located["index"]
+    if type(path) is not int or not 0 <= path <= len(p.internal_lines):
+        raise QyapiError("Invalid path index", entity=path)
+    if type(whole_line) is not bool or type(edge) not in (int, str):
+        raise QyapiError("Expected a boolean whole_line and a valid edge")
+    owner = p if not path else p.internal_lines[path - 1]
+    e, _ = address.edge_or_refuse(owner, edge)
+    targets = _rest.expand_edges([e], whole_line)
+    changed = _rest.apply([(item, k, v) for item in targets
+                           for k, v in (("fold_angle", fold_angle_rad), ("shortening", shortening))])
+    if changed:
+        address.write_done("edit material edge settings")
+    return {"updated": changed, "patterns": [member.name for member in p.sketch.reading_patterns()],
+            "edges": [{"ref": refs._ref(tree, "edge", item, p), "fold_angle_rad": item.fold_angle,
+                       "shortening": item.shortening} for item in targets]}

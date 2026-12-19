@@ -324,3 +324,26 @@ def measure(index, project=None):
     row = read(index,project)
     a,b = row["a"]["length_mm"],row["b"]["length_mm"]
     return {"a_mm":a,"b_mm":b,"ratio":b/a if a else None,"stitch_count":len(row["pairs"])}
+
+
+@address.authoring
+def set_rest(index, *, fold_angle_rad=None, shortening_a=None, shortening_b=None, project=None):
+    """Edit a seam by index or stable ref. One signed fold in radians and two shortening fractions."""
+    from . import _rest, refs
+    tree = address.project_or_refuse(project)
+    if isinstance(index, dict):
+        refs._project(index, tree)
+        index, sw = refs._match(tree.sewings, index, "seam")
+    elif type(index) is int:
+        sw = _sewing_at(tree, index)
+    else:
+        raise QyapiError("Expected a seam index or reference")
+    if len(sw.sides) != 2 or sw.pattern1 is None or sw.pattern2 is None:
+        raise QyapiError("Missing sewing side", code="INVALID_SEAM")
+    changed = _rest.apply([(sw, "fold_angle", fold_angle_rad), (sw.side1, "shortening", shortening_a),
+                           (sw.side2, "shortening", shortening_b)])
+    if changed:
+        address.write_done("edit sewing rest settings")
+    return {"ref": refs._ref(tree, "seam", sw), "index": index, "updated": changed,
+            "patterns": [sw.pattern1.name, sw.pattern2.name], "fold_angle_rad": sw.fold_angle,
+            "shortening_a": sw.side1.shortening, "shortening_b": sw.side2.shortening}

@@ -451,6 +451,12 @@ Use refs.describe to distinguish instances sharing the same sketch.
 data.sewing.read returns local pairs with an owner on each side.
 data.mapping.build takes material XY in mm. Outside points default to rejection.
 """,
+    "folds": """Use patterns.set_edge_rest on an edge or sewings.set_rest on a seam.
+Positive fold_angle_rad folds toward the material front. Shortening is a fraction
+below 1. Zero clears a field. Read data.mesh fields angles and compress explicitly
+for signed solver arrays. Apply again with sim.prepare after editing. FEM_BW
+averages the three edge changes for a triangle. Use GN or AOGS for folding.
+""",
     "solver": """sim.parameter_schema() lists managed names, units and ranges.
 sim.presets() expands fitting_v1. Unset properties inherit frontend defaults.
 sim.prepare overlays the optional preset and caller values on the scene.

@@ -88,6 +88,8 @@ def delete_or_merge(operator, context, project, patterns, selection, merge=False
                                                        cursor=symmetry_edits.side_at_cursor(pattern)))
         for plan in plans:
             report = plan.commit()
+            if report['removed_rest_edges']:
+                operator.report({'WARNING'}, f"Removed rest settings on edges {report['removed_rest_edges']}")
             if report['lost_spans']:
                 operator.report({'WARNING'}, f"Removed sewing spans: {report['lost_spans']}")
     except sym.GeometryRefused as exc:
@@ -192,7 +194,9 @@ class NODE_OT_pattern_symmetry(Operator2DBase):
             self.update_side(context, event)
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS' and self.update_side(context, event):
             try:
-                self.plan.commit()
+                result = self.plan.commit()
+                if result["removed_rest_edges"]:
+                    self.report({'WARNING'}, f"Removed rest settings on edges {result['removed_rest_edges']}")
                 if self.plan.lost:
                     self.report({'WARNING'}, self.reason)
                 return {'FINISHED'}

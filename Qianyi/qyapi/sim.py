@@ -111,7 +111,7 @@ def _input_key():
         if props.is_pattern_mesh:
             p = props.pattern
             f = p.fabric
-            key += (p.global_uuid, p.mesh_signature, p.mesh_pending, p.granularity,
+            key += (p.global_uuid, p.project.rest_revision, p.mesh_signature, p.mesh_pending, p.granularity,
                     p.simulation_state, p.stiffness_scale if p.simulation_state == "STIFFENED" else 1.,
                     p.pressure, p.grain_dir, p.collision_layer, f.weight, f.friction, f.thickness,
                     tuple(f.stretch), tuple(f.bending))
@@ -318,8 +318,8 @@ def prepare(solver=None, parameters=None, step_h=None, *, preset=None):
     # Once submission starts, an exception may leave the native map partially changed.
     _discard_payload(keep_colors=True)
     try:
+        manager.setup_data(block)
         manager.simulator = block.submit()
-        manager.setup_data()
         manager.simulator.input_data({"mesh_list": manager.simulated_objects, "sewings": manager.sewings})
         summary = _payload_summary(manager, solver, values, solver_source, parameters_source, step_h)
         binding = _input_key()
@@ -328,7 +328,9 @@ def prepare(solver=None, parameters=None, step_h=None, *, preset=None):
         _discard_payload(keep_colors=True)
         _session.mode = MODE_FAILED
         _session.last_error = str(error)
-        raise QyapiError(str(error), code="SOLVER_FAILED") from error
+        from ..model.rest_shape import RestError
+        code = "INVALID_REST_SHAPE" if isinstance(error, RestError) else "SOLVER_FAILED"
+        raise QyapiError(str(error), code=code) from error
     _session.mode = MODE_PREPARED
     _session.prepared = True
     _session.run_id = uuid.uuid4().hex

@@ -38,7 +38,50 @@ def _adjacency(edges, n):
             "indices": directed[indices, 1].copy()}
 
 
-def _read(tree, p, fields, space):
+def _rest_fields(tree, pattern, cache):
+    """Compile the connected active graph without generating geometry or binding the engine."""
+    from ...model.rest_shape import compile_rest
+
+    if pattern in cache:
+        return cache[pattern]
+    by_owner = {}
+    for s in tree.sewings:  # Only connected participants can affect this snapshot.
+        if len(s.sides) == 2 and all(side.pattern is not None and side.pattern.simulation_state != "EXCLUDED"
+                                     for side in s.sides):
+            by_owner.setdefault(s.pattern1, []).append(s)
+            by_owner.setdefault(s.pattern2, []).append(s)
+    pending, panels, incident = [pattern], set(), {}
+    while pending:  # Visit each owner once, including self-sewn panels.
+        current = pending.pop()
+        if current in panels:
+            continue
+        panels.add(current)
+        for seam in by_owner.get(current, ()):
+            incident[seam.global_uuid] = seam
+            pending.append(seam.pattern2 if current == seam.pattern1 else seam.pattern1)
+    entries = {}
+    for p in panels:  # Each object owns a different topology and material frame.
+        if (p.mesh_object is None or p.mesh_pending or p.is_invalid or p.need_geo_update
+                or p.mesh_edge_index_map is None):
+            raise QyapiError("Grid unavailable", code="MESH_PENDING", entity=p.name,
+                             hint="Call data.mesh.rebuild() before inspecting rest settings.")
+        obj = p.mesh_object
+        mesh = obj.data
+        props = obj.qmyi_simulation_props
+        entries[p] = dict(edges=_array(mesh.edges, "vertices", 2, np.int32),
+                          triangles=_array(mesh.loop_triangles, "vertices", 3, np.int32),
+                          vertices=props.get_shape_key_vertices(props.base_key_name),
+                          world_matrix=np.asarray(obj.matrix_world))
+    try:
+        compile_rest(entries, tuple(incident.values()))
+    except ValueError as exc:
+        raise QyapiError(str(exc), code="INVALID_REST_SHAPE", entity=pattern.name) from exc
+    for p, entry in entries.items():  # Retain only the optional results across batch reads.
+        cache[p] = {k: entry[k] for k in ("angles", "compress") if k in entry}
+    return cache[pattern]
+
+
+def _read(tree, p, fields, space, rest_cache=None):
     from .. import sim
     row = _status(tree, p)
     row.update(source="scene", unsynced=sim._session.unsynced)
@@ -46,13 +89,20 @@ def _read(tree, p, fields, space):
         raise QyapiError("Mesh not ready", code="MESH_PENDING", entity=p.name,
                          hint="Call data.mesh.rebuild() first.")
     requested = set(_FIELDS if fields is None else [fields] if isinstance(fields, str) else fields)
-    if requested.difference(_FIELDS) or space not in ("LOCAL", "WORLD"):
-        raise QyapiError(f"Choose fields from {_FIELDS} and LOCAL or WORLD space")
+    allowed = _FIELDS + ("angles", "compress")
+    if requested.difference(allowed) or space not in ("LOCAL", "WORLD"):
+        raise QyapiError(f"Choose fields from {allowed} and LOCAL or WORLD space")
     obj = p.mesh_object
     props = obj.qmyi_simulation_props
     mesh = obj.data
     matrix = np.array(obj.matrix_world, dtype=np.float64, order="C")
     row.update(space=space, units={"material_xy": "mm", "vertices": "m", "rest_vertices": "m"})
+    extra = requested.intersection(("angles", "compress"))
+    if extra:
+        compiled = _rest_fields(tree, p, {} if rest_cache is None else rest_cache)
+        for field in extra:  # Optional arrays use the solver's edge order and sign.
+            row[field] = compiled[field].copy() if field in compiled else np.zeros(len(mesh.edges), np.float32)
+            row["units"][field] = "rad" if field == "angles" else "relative_length_change"
     if "matrix_world" in requested:
         row["matrix_world"] = matrix
     if "material_xy" in requested or "rest_vertices" in requested:
@@ -105,7 +155,7 @@ def _read(tree, p, fields, space):
 
 
 def read(pattern, fields=None, space="LOCAL", project=None):
-    """Read owned mesh fields. Material XY in mm, LOCAL or WORLD positions in m."""
+    """Read owned fields. Explicit angles (rad) and compress (relative change) follow mesh edges."""
     tree = addr.project_or_refuse(project)
     return _read(tree, addr.pattern_or_refuse(tree, pattern), fields, space)
 
@@ -117,7 +167,8 @@ def read_many(patterns=None, fields=None, space="LOCAL", project=None):
         patterns = [patterns]
     selected = tree.patterns if patterns is None else [addr.pattern_or_refuse(tree, p)
                                                        for p in patterns]  # Resolve RNA names once.
-    return [_read(tree, p, fields, space) for p in selected]  # Each mesh owns separate RNA buffers.
+    cache = {}
+    return [_read(tree, p, fields, space, cache) for p in selected]  # Each mesh owns separate RNA buffers.
 
 
 def rebuild(project=None, *, force=False):
@@ -149,7 +200,8 @@ def scene(fields=None, space="WORLD"):
     addr.refresh()
     panels = (obj.qmyi_simulation_props.pattern for obj in participation_objects()
               if obj.qmyi_simulation_props.is_pattern_mesh)
-    return [_read(p.project, p, fields, space) for p in panels]  # Per-object RNA buffers.
+    cache = {}
+    return [_read(p.project, p, fields, space, cache) for p in panels]  # Per-object RNA buffers.
 
 
 def _number_array(values, shape, kind):

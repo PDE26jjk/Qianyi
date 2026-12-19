@@ -13,7 +13,8 @@ def read(pattern, project=None):
         records = []
         for edge in edges:  # Read individual RNA controls and their owner.
             records.append(dict(refs._curve(edge), ref=refs._ref(tree, "edge", edge, p),
-                                length_mm=float(edge.length)))
+                                length_mm=float(edge.length), fold_angle_rad=edge.fold_angle,
+                                shortening=edge.shortening))
         paths.append({"ref": refs._ref(tree, kind, path, p), "kind": kind,
                       "closed": kind == "outline" or path.is_loop,
                       "hole": kind == "line" and path.is_hole, "edges": records,

@@ -16,7 +16,7 @@ def _side(tree, side):
                          "reverse": rev, "length_mm": float(sec.absolute_length()),
                          "indices": np.append(indices, tail).astype(np.int32)})
     return {"owner": refs._ref(tree, "pattern", p), "name": p.name, "mesh_signature": p.mesh_signature,
-            "sections": oriented, "length_mm": sum(x["length_mm"] for x in oriented)}
+            "shortening": side.shortening, "sections": oriented, "length_mm": sum(x["length_mm"] for x in oriented)}
 
 
 def _read(tree, index):
@@ -31,7 +31,7 @@ def _read(tree, index):
         a, b = _side(tree, seam.side1), _side(tree, seam.side2)
     except ValueError as exc:
         raise QyapiError(str(exc), code="INVALID_SEAM", entity=index) from exc
-    return {"ref": refs._ref(tree, "seam", seam), "index": index,
+    return {"ref": refs._ref(tree, "seam", seam), "index": index, "fold_angle_rad": seam.fold_angle,
             "active": all(p.simulation_state != "EXCLUDED" for p in panels),
             "a": a, "b": b, "pairs": pairs}
 

@@ -31,6 +31,8 @@ class Edge:
     ids: list[int]
     types: tuple = VECTOR
     name: str = ""
+    fold_angle: float = 0.
+    shortening: float = 0.
 
     @property
     def start(self):
@@ -118,6 +120,7 @@ class Shape:
         pieces, intervals = [], []
         for i, (lo, hi) in enumerate(zip(fractions, fractions[1:])):  # One authored curve per interval.
             p = self.straight(ends[i], ends[i+1])
+            p.fold_angle, p.shortening = edge.fold_angle, edge.shortening
             if i == 0:
                 p.uid, p.name, p.ids[1] = edge.uid, edge.name, edge.ids[1]
             if i == len(ends)-2:
@@ -158,7 +161,8 @@ def read(sketch):
                 return shape.point(shape.points[vertices[(a,b)[i]]])
             ids = [vertices[a], handle(0), *[shape.point(v.co, v.global_uuid)
                                               for v in e.spline_points], handle(1), vertices[b]]
-            edges.append(Edge(e.global_uuid, ids, (e.handle1_type, e.handle2_type), e.name))
+            edges.append(Edge(e.global_uuid, ids, (e.handle1_type, e.handle2_type), e.name,
+                              e.fold_angle, e.shortening))
         if edges:
             shape.chains.append(Chain(edges) if chain == sketch else
                                 Chain(edges, chain.global_uuid, chain.is_loop, chain.is_hole, chain.name))
@@ -459,7 +463,8 @@ class Plan:
                 if peer != k:
                     xy[peer] = self.axis.reflect(xy[k])
                 ids.append(peer)
-            out.append(Edge(uid, ids, e.types[::-1], self.old[uid].name if uid in self.old else ""))
+            out.append(Edge(uid, ids, e.types[::-1], self.old[uid].name if uid in self.old else "",
+                            e.fold_angle, e.shortening))
         return out
 
     def rebuild(self, side):
@@ -643,7 +648,9 @@ class Plan:
         project.clear_edge_finder()
         sketch.rebuild_meshes()
         return {"axis": self.axis.name, "offset": self.axis.offset, "side": self.side,
-                "lost_spans": lost, "patterns": [member.name for member in members]}
+                "lost_spans": lost, "patterns": [member.name for member in members],
+                "removed_rest_edges": [uid for uid in self.old.keys() - self.shape.edges().keys()
+                                       if self.old[uid].fold_angle or self.old[uid].shortening]}
 
 
 def _resize(collection, size):
@@ -704,6 +711,7 @@ def _write(sketch, shape, original):
         for e, data in zip(holder.edges, chain.edges):  # One RNA write per directed edge.
             bind(e, data.uid)
             e.name = data.name
+            e.copy_rest(data)
             e.vertex_index = index[data.start], index[data.end]
             e.handle1_type, e.handle2_type = data.types
             _resize(e.handles, 2)
@@ -747,8 +755,10 @@ def mirrored_seam(seam):
                    for p, spans in current]
         if wanted in (current, current[::-1], reverse, reverse[::-1]):
             raise GeometryRefused("The reflected seam already exists")
+    rest = seam.fold_angle, seam.side1.shortening, seam.side2.shortening
     result = project.add_sewing_spans(*runs, pattern1=seam.pattern1, pattern2=seam.pattern2,
                                        color=tuple(seam.color))
     if result is None:
         raise GeometryRefused(project.last_sewing_error or "Cannot mirror this seam")
+    result.fold_angle, result.side1.shortening, result.side2.shortening = rest
     return result

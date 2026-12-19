@@ -40,6 +40,8 @@ Layout of a package directory
     - ``obj{i}_vertices_sim`` (float32, N*3): local simulated positions.
     - ``obj{i}_edges`` (int32, E*2), ``obj{i}_triangles`` (int32, T*3): indices
       into that object's own vertices.
+    - Optional cloth arrays ``obj{i}_angles`` and ``obj{i}_compress`` (float32, E)
+      store signed solver radians and relative length changes in local edge order.
     - ``obj{i}_normals`` (float32, T*3): obstacles only.
     - ``obj{i}_fixed_vertices`` / ``obj{i}_attached_vertices`` (float32, N):
       pin weights in ``[0, 1]``, cloth only.

@@ -7,6 +7,7 @@ from ...model.geometry import Edge2D, Vertex2D
 from ...model.internal_line import InternalLine
 from ...model.sewing import SewingOneSide
 from ...model.sewing_geometry import side_runs
+from ...operators._2d_rest_shape import draw_rest
 from ...utilities.node_tree import get_active_node_tree
 from . import NODE_PT_qmyi_base
 
@@ -109,6 +110,7 @@ def _draw_sewing(layout, selection):
             lengths.append(length)
             _value(box, "Length", _mm(length))
             _value(box, "Spans", len(side.spans))
+            _value(box, "Shortening", f"{side.shortening * 100:.2f}%")
             if side.spans:
                 directions = {span.reverse for span in side.spans}
                 direction = "Mixed" if len(directions) > 1 else "Reverse" if True in directions else "Forward"
@@ -136,8 +138,10 @@ def _draw_selection(layout, project, mode):
         layout.label(text="Nothing selected", icon='INFO')
     elif mode == 'SEWING':
         _draw_sewing(layout, selection)
+        draw_rest(layout, selection)
     elif mode == 'EDGE':
         _draw_geometry(layout, project, selection)
+        draw_rest(layout, selection)
     elif len(selection) == 1:
         pattern = selection[0]
         _value(layout, "Pattern", pattern.name)
@@ -162,6 +166,3 @@ class QY_PT_qmyi_entities(NODE_PT_qmyi_base):
         except (ReferenceError, ValueError, IndexError):
             # A selected span or point can disappear during a topology edit.
             layout.label(text="Selection unavailable", icon='INFO')
-        layout.separator()
-        layout.operator(declarations.Operators.GenerateAllMesh, text="Rebuild All")
-        layout.operator(declarations.Operators.RemoveAllSimulationData)

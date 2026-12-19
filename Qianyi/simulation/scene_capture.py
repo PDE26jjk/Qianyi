@@ -29,6 +29,8 @@ OBJECT_ARRAYS = (
     ("vertices", "obj{index}_vertices", np.float32),
     ("vertices_sim", "obj{index}_vertices_sim", np.float32),
     ("edges", "obj{index}_edges", np.int32),
+    ("angles", "obj{index}_angles", np.float32),
+    ("compress", "obj{index}_compress", np.float32),
     ("triangles", "obj{index}_triangles", np.int32),
     ("normals", "obj{index}_normals", np.float32),
     ("fixed_vertices", "obj{index}_fixed_vertices", np.float32),
@@ -107,7 +109,7 @@ def collect(solver=None, parameters=None):
     Refresh meshes and number the final participants exactly as a run would,
     without creating or activating any simulation shape keys.
     """
-    entries, sewings = build_scene_payload(ensure_shape_keys=False)
+    entries, sewings = build_scene_payload(ensure_shape_keys=False, solver=solver, parameters=parameters)
 
     arrays = {}
     objects_json = []

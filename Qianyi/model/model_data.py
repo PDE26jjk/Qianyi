@@ -90,7 +90,10 @@ class ModelData:
         ReferenceError `get_obj_by_uuid` guards against. So every removal path
         drops the identities first, while the wrappers still answer.
         """
-        global_data.uuid2obj.pop(int(self.global_uuid), None)
+        key = int(self.global_uuid)
+        global_data.uuid2obj.pop(key, None)
+        global_data.parent_uuid2obj.pop(key, None)
+        global_data.parent_place.pop(key, None)
 
     def get_index(self):
         return extract_last_bracket_number(self.path_from_id())

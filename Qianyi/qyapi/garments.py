@@ -50,6 +50,8 @@ def _set_curve(edge, record):
     modes = record.get("types", [None, None])
     edge.set_curve(kind, handles[0], handles[1], record.get("points"), modes[0], modes[1])
     edge.name = record.get("label", "")
+    edge.fold_angle = record.get("fold_angle_rad", 0.)
+    edge.shortening = record.get("shortening", 0.)
     edge["qy_sewable"] = record.get("sewable", True)
     _tag(edge, record)
 
@@ -124,6 +126,9 @@ def _add_seams(tree, rows, panels):
         seam.get_temp_data()
         seam.side1.get_temp_data()
         seam.side2.get_temp_data()
+        seam.fold_angle = record.get("fold_angle_rad", 0.)
+        seam.side1.shortening = a.get("shortening", 0.)
+        seam.side2.shortening = b.get("shortening", 0.)
         _tag(seam, record)
     addr.refresh()
     if rows:
@@ -263,6 +268,10 @@ def _encode_path(kind, path, edges, index):
     encoded = []
     for i, e in enumerate(edges):  # Each curve can have a distinct set of controls.
         item = _identity(e,"e")
+        if e.fold_angle:
+            item["fold_angle_rad"] = e.fold_angle
+        if e.shortening:
+            item["shortening"] = e.shortening
         item.update(ends=[i,(i+1) % len(xy)], kind=e.kind, label=e.name,
                     sewable=bool(e.get("qy_sewable",True)))
         if e.kind != "straight":
@@ -284,7 +293,10 @@ def _encode_side(side, index):
             raise QyapiError("Span crosses paths", code="INVALID_SEAM")
         spans.append(dict(path=path, start=[a,float(run.pos1)], end=[b,float(run.pos2)],
                           reverse=run.reverse))
-    return {"pattern":_identity(side.pattern,"p")["id"], "spans":spans}
+    row = {"pattern":_identity(side.pattern,"p")["id"], "spans":spans}
+    if side.shortening:
+        row["shortening"] = side.shortening
+    return row
 
 
 def export_spec(project=None):
@@ -325,6 +337,8 @@ def export_spec(project=None):
         doc["patterns"].append(row)
     for sw in tree.sewings:  # Ordered, directed side records.
         row = _identity(sw,"s")
+        if sw.fold_angle:
+            row["fold_angle_rad"] = sw.fold_angle
         row.update(a=_encode_side(sw.side1,index), b=_encode_side(sw.side2,index), color=list(sw.color))
         doc["sewings"].append(row)
     omissions = ["sampled_mesh","uv","pins","draped_pose","animation","solver_history","colliders"]

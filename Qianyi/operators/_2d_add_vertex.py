@@ -179,6 +179,7 @@ class NODE_OT_add_vertex(Operator2DBase):
                                     control1=handle_c.co, control2=handle_d.co,
                                     handle1_type=handle_type, handle2_type=old_end_type,
                                     update=False)
+        new_edge.copy_rest(chain_edges[edge_index])
         if not is_bz:
             e = chain_edges[edge_index]
             new_edge = chain_edges[len(chain_edges) - 1]

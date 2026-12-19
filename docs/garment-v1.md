@@ -39,6 +39,18 @@ Use `patternlib.GarmentSpec.from_dict(document)` for offline validation, `to_dic
 }
 ```
 
+## Optional material settings
+
+Outline and internal edges can store `shortening`, a signed fractional
+reduction of rest length below 1. Internal edges away from holes can also
+store `fold_angle_rad`, a signed angle from flat in radians within ±π.
+A sewing accepts one `fold_angle_rad`. Its `a` and `b` records each accept
+`shortening`. Missing values are neutral. A shared sketch owns its edge
+settings, while sewing sides apply to named instances. Only nonzero fields
+are written. Older strict readers can reject documents with these fields.
+The final mesh determines whether an actual hinge exists and whether
+overlapping assignments can be represented. See [Folds and shortening](agent-api.md#folds-and-shortening).
+
 ## Contract
 
 `qyapi.garments.validate` and `import_spec` take the dictionary directly.

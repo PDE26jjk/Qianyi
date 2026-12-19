@@ -448,6 +448,17 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
             uuids = [entry.uuid for entry in self.selected_sewings]
         else:
             return []
+        if not uuids:
+            return []
+        if mode == "PATTERN":
+            # RNA can fault in native code even on a UUID read from a deleted row.
+            # Preserve click order but only return wrappers from the current collection.
+            live = {p.global_uuid: p for p in self.patterns if p.global_uuid != -1}
+            if all(uid in live for uid in uuids):
+                return [live[uid] for uid in uuids]
+            if strict:
+                self.selected_patterns.clear()
+            return []
         selected_objects = []
         for uuid in uuids:  # loop: one identity lookup per selected element
             obj = global_data.get_obj_by_uuid(uuid, check_uuid=strict)
@@ -1115,65 +1126,84 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                 pattern.need_sewing_update = True
 
     def remove_patterns(self, patterns_to_delete, expand_groups=True):
+        if not patterns_to_delete:
+            return
         if expand_groups:
             patterns_to_delete = self._expand_pattern_groups(patterns_to_delete)
 
-        selected_patterns_uuid = [p.global_uuid for p in patterns_to_delete]
-        del_idx_list = []
-        for sw in self.sewings:
-            for side in (sw.side1, sw.side2):
-                # The pattern the side was made on; a side whose pattern is gone
-                # (or a pattern that is going now) takes the seam with it.
-                pattern = side.pattern
-                if pattern is None or pattern.global_uuid in selected_patterns_uuid:
-                    del_idx_list.append(sw.get_index())
-                    break
+        removed = {p.global_uuid for p in patterns_to_delete}
+        rows = [i for i, p in enumerate(self.patterns) if p.global_uuid in removed]
+        if not rows:
+            return
+        # Both the picking texture and the hover can still name a row that will
+        # move or disappear. Retire them before Blender unlinks the first object.
+        manager = global_data.temp_draw_manager
+        if manager is not None:
+            manager.clear()
+            manager.reset_document()
+            manager.id_texture = None
+        for scene in bpy.data.scenes:  # Only initialized scenes can hold a hover.
+            if scene.is_editable and hasattr(scene, "qmyi") and scene.qmyi.global_idx >= 0:
+                scene.qmyi.set_hover_object(None)
+        self.clear_edge_finder()
+        self.nearest_pattern = None
+        active = self.active_pattern
+        active_id = active.global_uuid if active is not None else None
 
-        remaining = {member.global_uuid
-                     for index in del_idx_list
-                     for member in self.sewing_patterns_of(self.sewings[index])
-                     if member.global_uuid not in selected_patterns_uuid}
-        for i in sorted(del_idx_list, reverse=True):
-            self.sewings[i].forget_identity()
+        surviving = {p.global_uuid for p in self.patterns} - removed
+        retired = set(removed)
+        dropped, remaining = [], set()
+        for index, seam in enumerate(self.sewings):  # Check live owners without dereferencing cached rows.
+            ids = {side.pattern_uuid for side in seam.sides}
+            if len(seam.sides) != 2 or not ids.issubset(surviving):
+                dropped.append(index)
+                remaining.update(ids & surviving)
+                retired.update(side.global_uuid for side in seam.sides)
+                seam.forget_identity()
+        self.forget_selected(retired)
+        for i in reversed(dropped):  # Blender compacts the collection after each removal.
             self.sewings.remove(i)
-        self.selected_sewings.clear()
         self.refresh_collection_uuid(self.sewings)
 
-        del_idx_list = []
-        for p in patterns_to_delete:
-            if p.global_uuid != -1:
-                obj = global_data.get_obj_by_uuid(p.global_uuid, check_uuid=False)
-                if hasattr(obj, 'mesh_object') and obj.mesh_object is not None:
-                    bpy.data.objects.remove(obj.mesh_object)
-                if obj is not None:
-                    del_idx_list.append(obj.get_index())
-                else:
-                    console.error('cannot find pattern', p.global_uuid)
-        for i in sorted(del_idx_list, reverse=True):
+        for i in reversed(rows):  # Never read selected wrappers after removing a sibling.
+            pattern = self.patterns[i]
+            mesh_object = pattern.mesh_object
+            if mesh_object is not None:
+                bpy.data.objects.remove(mesh_object)
+            pattern.forget_uuid()
             self.patterns.remove(i)
 
         self.refresh_patterns()
         self.remove_orphan_sketches()
+        from .model_data import refresh_all_uuids
+        refresh_all_uuids()
+        self.active_pattern_index = next(
+            (i for i, p in enumerate(self.patterns) if p.global_uuid == active_id),
+            min(self.active_pattern_index, max(0, len(self.patterns) - 1)))
         for member in self.patterns:  # Reassign ownership when the original instance was removed.
-            if member.sketch is not None and member.sketch.owner_uuid in selected_patterns_uuid:
+            if member.sketch is not None and member.sketch.owner_uuid in removed:
                 member.sketch.owner = member
         if remaining:
-            # A deleted panel can also remove the last broken seam of a neighbour.
             self.sewings_changed([p for p in self.patterns if p.global_uuid in remaining])
 
     def remove_orphan_sketches(self) -> int:
-        """Drop every Sketch no pattern uses and return how many went.
-
-        A Sketch is the geometry of an instance chain, so it lives exactly as
-        long as some pattern reads it; Blender does not collect an unreferenced
-        property group on its own.
-        """
+        """Retire a sketch's entire RNA subtree only when its last reader leaves."""
         used = {pattern.sketch_uuid for pattern in self.patterns}
-        drop = [index for index, sketch in enumerate(self.sketches)  # loop: one check per Sketch
-                if sketch.global_uuid not in used]
-        for index in sorted(drop, reverse=True):
+        drop = [i for i, sketch in enumerate(self.sketches) if sketch.global_uuid not in used]
+        gone = set()
+        for index in reversed(drop):  # Each sketch owns separate Blender collections.
+            sketch = self.sketches[index]
+            edges = sketch.all_edges()
+            items = [sketch, *sketch.vertices, *sketch.internal_lines, *edges]
+            for edge in edges:  # Handles and spline controls are separate selectable IDs.
+                items.extend(edge.handles)
+                items.extend(edge.spline_points)
+            for item in items:  # Drop references while all RNA pointers are still valid.
+                gone.add(item.global_uuid)
+                item.forget_uuid()
             self.sketches.remove(index)
         if drop:
+            self.forget_selected(gone)
             self.refresh_collection_uuid(self.sketches)
         return len(drop)
 
@@ -1207,6 +1237,7 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                               if generator.get_index() is not None), reverse=True)
             for index in indices:
                 if 0 <= index < len(self.generators):
+                    self.generators[index].forget_uuid()
                     self.generators.remove(index)
             refresh_generators(self)
             self.active_generator_index = max(
@@ -1220,6 +1251,7 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         refresh_generators(self)
 
 
+define_temp_prop(QianyiProject, "rest_revision", 0)
 define_temp_prop(QianyiProject, "initialized", False)
 define_temp_prop(QianyiProject, "edge_points", None)
 define_temp_prop(QianyiProject, "edge_point_sizes", None)

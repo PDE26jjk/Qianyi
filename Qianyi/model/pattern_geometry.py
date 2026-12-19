@@ -368,6 +368,7 @@ def _split_edge(pattern, index, cuts, table, edges=None) -> list:
         if position:
             target = edges.add()
             target.get_temp_data()
+            target.copy_rest(edges[index])
         else:
             target = edge
         target.vertex_index[0] = vertex

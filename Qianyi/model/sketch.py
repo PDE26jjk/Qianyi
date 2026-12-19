@@ -207,6 +207,7 @@ class Sketch(PropertyGroup, ModelData, Selectable):
                          [(point.co[0], point.co[1]) for point in edge.spline_points],
                          edge.handle1_type, edge.handle2_type)
         target.name = edge.name
+        target.copy_rest(edge)
 
     def set_vertex_position(self, index, position) -> bool:
         """Move one point to `position`; True when the Sketch changed.

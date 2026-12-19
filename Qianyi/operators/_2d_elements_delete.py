@@ -299,6 +299,24 @@ class NODE_OT_elements_delete(Operator2DBase):
             for p in point_set:
                 p.impacted = True
 
+            authored = {e.global_uuid for p in pattern_set for e in p.sketch.all_edges()
+                        if e.fold_angle or e.shortening}
+            for candidate in pattern_set:  # Refuse incompatible joins before editing any sketch.
+                for chain in [candidate, *candidate.internal_lines]:
+                    edges = chain.edges
+                    loop = getattr(chain, "is_loop", True)
+                    for i, edge in enumerate(edges):  # Test only the starts of bridged runs.
+                        if edge.vertex0.impacted or not edge.vertex1.impacted:
+                            continue
+                        rest = {(edge.fold_angle, edge.shortening)}
+                        for j in range(i + 1, i + len(edges) if loop else len(edges)):
+                            other = edges[j % len(edges)]
+                            rest.add((other.fold_angle, other.shortening))
+                            if not other.vertex1.impacted:
+                                if len(rest) > 1:
+                                    self.report({'WARNING'}, "Resolve conflicting rest settings before joining segments")
+                                    return {'CANCELLED'}
+                                break
             blocked = False  # a pattern whose outline would intersect is left alone
             removed_edges = set()
             changed = []
@@ -391,6 +409,8 @@ class NODE_OT_elements_delete(Operator2DBase):
                 sketch = p.require_sketch()
                 sketch.geometry_written()
                 changed.append(sketch)
+            if authored & removed_edges:
+                self.report({'WARNING'}, f"Removed rest settings on edges {sorted(authored & removed_edges)}")
             dropped = project.drop_spans_on_edges(removed_edges)
             if dropped:
                 self.report({'WARNING'}, "Removed sewing spans: " + "; ".join(dropped))
@@ -419,6 +439,10 @@ class NODE_OT_elements_delete(Operator2DBase):
                     console.warning("a selected seam is gone, skipping it")
                     continue
                 del_idx_list.add(index)
+            lost = [sw.global_uuid for sw in (project.sewings[i] for i in sorted(del_idx_list))
+                    if sw.fold_angle or any(side.shortening for side in sw.sides)]
+            if lost:
+                self.report({'WARNING'}, f"Removed rest settings on seams {lost}")
             patterns = project.patterns_of(project.sewings[i] for i in sorted(del_idx_list))
             for i in sorted(del_idx_list, reverse=True):
                 for attribute in ("pattern1", "pattern2"):  # loop: the two patterns

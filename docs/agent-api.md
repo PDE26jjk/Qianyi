@@ -332,6 +332,70 @@ on, and `sew_at` hands over the positions given. The direction is whatever that
 sewing decides, so a seam here is the seam the editor makes for the same points.
 A colour is used as given, otherwise a random saturated one.
 
+## Folds and shortening
+
+In **Pattern → Entities**, select individual edges or seam halves. The fold
+belongs to the complete seam. Shortening applies to the selected side or
+sides. Internal segments also offer a whole-line edit. The dialog displays
+degrees and percentages. A positive angle folds toward the material front,
+zero means flat, positive shortening gathers and a negative value lengthens.
+Only interior hinges support a segment fold. For an outline, use a seam fold.
+An edit stops the current run and requires preparation again. It leaves the
+paper pattern, grid resolution and stitch count unchanged.
+
+### Folded dart guide and gathered seam
+
+The following design example assumes a registered add-on and a fresh scene.
+The internal path marks a dart fold. The two parallel panel edges are sewn
+with independent shortening on the first side. Position the panels before
+stepping a real garment.
+
+```python
+from math import radians
+
+qyapi.projects.create("Pleat")
+for name in ("Front", "Facing"):
+    qyapi.patterns.create([[0, 0], [120, 0], [120, 160], [0, 160]],
+                          name=name, granularity_mm=8)
+qyapi.patterns.add_internal_line("Front", [[60, 0], [60, 40], [60, 80]])
+qyapi.sewings.sew(("Front", 1), ("Facing", 3), flip=True)
+qyapi.data.mesh.rebuild()
+dart = qyapi.refs.describe("Front")["paths"][1]["edges"][0]
+qyapi.patterns.set_edge_rest("Front", dart, fold_angle_rad=radians(35),
+                             whole_line=True)
+seam = qyapi.sewings.list()["sewings"][0]["ref"]
+qyapi.sewings.set_rest(seam, fold_angle_rad=radians(-15),
+                       shortening_a=0.10, shortening_b=0.0)
+data = qyapi.data.mesh.read("Front", fields=["edges", "angles", "compress"])
+```
+
+- `patterns.set_edge_rest(name, edge, *, path=0, fold_angle_rad=None,
+  shortening=None, whole_line=False, project=None)` accepts an index, label or
+  scoped edge reference. Path 0 is the outline. Internal paths start at 1.
+  A reference supplies its path. Edits affect all readers of the sketch
+  and the reflected edges of an enabled symmetric design. Detach first
+  for an independent copy. Generated sketches require detaching the generator.
+- `sewings.set_rest(index, *, fold_angle_rad=None, shortening_a=None,
+  shortening_b=None, project=None)` accepts a current index or seam reference.
+  Reversing a side changes the traversal while preserving its setting.
+- Angles use radians in the range ±π and shortening is a fraction below 1.
+  Omitted values stay unchanged. Zero clears the specified field. Synchronize
+  or discard deferred simulation positions before editing. Use
+  `data.geometry.read` and `data.sewing.read` to inspect the material records.
+- Request `angles` and `compress` explicitly for signed float32 solver arrays.
+  Each value addresses the corresponding local mesh edge. The angle sign
+  accounts for the incident face and the reflection. Compression is the
+  negative of shortening. The seam hinge reads side A. A fold that would
+  also affect an unrelated internal hinge is refused. Use an outline for A
+  when sewing an outline to an internal path. Conflicting edge assignments
+  are diagnosed on resolution before engine binding.
+- Use PDNewton with discrete-shell GN or AOGS for folds. The spring model
+  changes an edge's rest length directly. FEM_BW scales the whole rest
+  triangle by the mean of its three edge factors. A 10% request on one edge
+  scales an isolated triangle uniformly by about 0.9667. Physical edge length
+  depends on neighboring fabric and constraints. See the
+  [verification notes](../openspec/changes/edge-seam-rest-shape/verification.md).
+
 ## Generators
 
 | Call | Arguments | Returns |

@@ -10,7 +10,7 @@ from ..utilities.console import console
 from ..utilities.geometric_operation import split_polyline
 from .. import global_data
 from .model_data import ModelData, define_temp_prop, Selectable
-from .geometry import Edge2D
+from .geometry import Edge2D, rest_changed
 from .section import Section, sample_segments
 from .sewing_geometry import run_is_loop, run_length, span_run
 
@@ -86,6 +86,7 @@ class SewingOneSide(PropertyGroup, ModelData, Selectable):
     # chain, so the edge alone cannot say which member a side belongs to: it
     # answers the chain's owner, which is a different pattern as soon as a chain
     # has a copy.
+    shortening: FloatProperty(name="Shortening", options=set(), update=rest_changed)
     pattern_uuid: IntProperty(name="pattern_id", default=-1)
 
     def update_data(self, line1, pos1, line2, pos2, reverse, pattern=None):
@@ -180,6 +181,7 @@ define_temp_prop(SewingOneSide, "sewing_uuid_temp", -1)
 
 
 class Sewing(PropertyGroup, ModelData, Selectable):
+    fold_angle: FloatProperty(name="Fold angle", subtype='ANGLE', options=set(), update=rest_changed)
     sides: CollectionProperty(type=SewingOneSide)
     color: FloatVectorProperty(
         name="color",

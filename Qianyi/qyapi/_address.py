@@ -229,7 +229,7 @@ def side_entry(sewing, side_number):
         pattern_name = None if pattern is None else pattern.name
     except Exception:
         pattern_name = None
-    return {"side": side_number, "pattern": pattern_name,
+    return {"side": side_number, "pattern": pattern_name, "shortening": side.shortening,
             "spans": [span_entry(side, pattern_name, span) for span in side.spans]}
 
 
@@ -237,7 +237,7 @@ def sewing_entry(project, sewing, index, section_error=None):
     """One sewing, with both sides and its stitch count when that can be read."""
     from .refs import _ref
     entry = {
-        "ref": _ref(project, "seam", sewing),
+        "ref": _ref(project, "seam", sewing), "fold_angle_rad": sewing.fold_angle,
         "index": int(index),
         "sides": [side_entry(sewing, 1), side_entry(sewing, 2)],
         "color": [float(value) for value in sewing.color],

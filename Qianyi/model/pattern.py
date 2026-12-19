@@ -1357,9 +1357,23 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         if not staying:
             return {"pattern": self.name, "sketch": None, "detached": False,
                     "staying": [], "reason": "it is already alone in its chain"}
-        private = sketch.copy(owner=self) if sketch is not None else None
+        # A private copy has fresh edge IDs, even when its geometry is identical.
+        old_ids = [edge.global_uuid for edge in sketch.all_edges()]
+        private = sketch.copy(owner=self)
+        mapping = dict(zip(old_ids, (edge.global_uuid for edge in private.all_edges()), strict=True))
+        original = self.sketch
         self.sketch = private
-        self.need_sewing_update = True
+        if original.owner_uuid == self.global_uuid:
+            original.owner = original.reading_patterns()[0]
+        for seam in self.project.sewings:  # Only this instance's endpoints change owners.
+            for side in seam.sides:
+                if side.pattern_uuid != self.global_uuid:
+                    continue
+                for span in side.spans:  # Retain the original direction and fractions.
+                    span.line1_uuid = mapping.get(span.line1_uuid, span.line1_uuid)
+                    span.line2_uuid = mapping.get(span.line2_uuid, span.line2_uuid)
+                seam.need_render_update = True
+        self.mark_sections_changed()
         return {"pattern": self.name,
                 "sketch": private.name if private is not None else None,
                 "detached": True, "staying": staying,

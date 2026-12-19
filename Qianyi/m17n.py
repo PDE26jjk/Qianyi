@@ -2838,6 +2838,106 @@ translations_tuple = (
         (("Qianyi/ui/panels/entities.py",), ()),
         ("zh_HANS", "方向", (False, ())),
     ),
+    (
+        ("*", "Affected patterns"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "影响版片数", (False, ())),
+    ),
+    (
+        ("*", "Includes symmetric edges"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "同步对称边", (False, ())),
+    ),
+    (
+        ("*", "Fold on seam"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "折角作用于整条缝线", (False, ())),
+    ),
+    (
+        ("*", "Fold angle"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "折角", (False, ())),
+    ),
+    (
+        ("*", "Shortening"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "收缩率", (False, ())),
+    ),
+    (
+        ("Operator", "Edit Rest Shape"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "编辑静止形状", (False, ())),
+    ),
+    (
+        ("*", "Fold angle (°)"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "折角（度）", (False, ())),
+    ),
+    (
+        ("*", "Shortening (%)"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "收缩率（%）", (False, ())),
+    ),
+    (
+        ("*", "Apply to entire internal line"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "应用到整条内部线", (False, ())),
+    ),
+    (
+        ("*", "Replace mixed values"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "将替换多个不同的值", (False, ())),
+    ),
+    (
+        ("*", "Positive folds toward the material front"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "正值朝面料正面折叠", (False, ())),
+    ),
+    (
+        ("*", "Positive shortens, negative lengthens"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "正值收缩，负值伸长", (False, ())),
+    ),
+    (
+        ("*", "Selection changed"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "选择已改变", (False, ())),
+    ),
+    (
+        ("*", "Set the material target, keeping the paper outline and stitch grid"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "设定静止形状，保留纸样轮廓和针脚网格", (False, ())),
+    ),
+    (
+        ("*", "Shorten selected sides"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "收缩作用于选中侧", (False, ())),
+    ),
+    (
+        ("*", "FEM averages changes over triangle edges"),
+        (("Qianyi/operators/_2d_rest_shape.py",), ()),
+        ("zh_HANS", "FEM 按三角形的三条边平均收缩", (False, ())),
+    ),
+    (
+        ("Operator", "Remove All Simulation Data"),
+        (("Qianyi/ui/panels/patterns.py",), ()),
+        ("zh_HANS", "移除全部模拟数据", (False, ())),
+    ),
+    (
+        ("*", "Shared fabric color"),
+        (("Qianyi/ui/panels/patterns.py",), ()),
+        ("zh_HANS", "共享面料色", (False, ())),
+    ),
+    (
+        ("*", "Rebuild Pending"),
+        (("Qianyi/ui/panels/patterns.py",), ()),
+        ("zh_HANS", "重建待处理版片", (False, ())),
+    ),
+    (
+        ("Operator", "Rebuild All"),
+        (("Qianyi/ui/panels/patterns.py",), ()),
+        ("zh_HANS", "全部重建", (False, ())),
+    ),
 )
 
 translations_dict = {}

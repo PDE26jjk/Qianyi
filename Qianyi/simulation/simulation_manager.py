@@ -168,7 +168,7 @@ def participation_objects():
     yield from obstacles
 
 
-def build_scene_payload(*, ensure_shape_keys):
+def build_scene_payload(*, ensure_shape_keys, solver=None, parameters=None):
     """Use the same final object order for live simulation, stepping and capture."""
     refresh_all_uuids()
     projects = dict.fromkeys(obj.qmyi_simulation_props.pattern.project
@@ -192,7 +192,7 @@ def build_scene_payload(*, ensure_shape_keys):
             cloth_indices[obj] = index
         entries.append(entry)
 
-    sewings = []
+    sewings, active_seams = [], []
     for project in projects:
         for seam in project.sewings:
             sides = (seam.side1.pattern, seam.side2.pattern)
@@ -212,6 +212,12 @@ def build_scene_payload(*, ensure_shape_keys):
                 if vertices.size and (vertices.min() < 0 or vertices.max() >= count):
                     raise ValueError(f"Invalid stitch on {sides[column].name!r} in sewing {seam.name!r}")
             sewings.append(data)
+            active_seams.append(seam)
+    from ..model.rest_shape import compile_rest
+    panel = bpy.context.scene.qmyi.solver
+    compile_rest({obj.qmyi_simulation_props.pattern: entries[i] for obj, i in cloth_indices.items()},
+                 active_seams, solver=solver or panel.solver_name, prepare=True,
+                 bending_model=(parameters or {}).get("bending_model", int(panel.bending_model)))
     return entries, sewings
 
 
@@ -460,13 +466,15 @@ class SimulationManager:
                 self.pending_frame_vertices = vertices_data
                 self.new_frame_data_available = True
 
-    def setup_data(self):
+    def setup_data(self, settings=None):
         self.colored_objects.clear()
         self.frame_times.clear()
         self.simulated_objects.clear()
         self.world_matrixs.clear()
         self.sewings.clear()
-        self.simulated_objects, self.sewings = build_scene_payload(ensure_shape_keys=True)
+        self.simulated_objects, self.sewings = build_scene_payload(
+            ensure_shape_keys=True, solver=settings.solver if settings else None,
+            parameters=settings.values if settings else None)
         # Keep the per-frame transform lookup in the same order as the payload.
         self.world_matrixs = [item["obj"].matrix_world.copy() for item in self.simulated_objects]
         vertices_offset = 0
@@ -628,8 +636,8 @@ class SimulationManager:
         self.live_settings = None
         self.live_id = None
         try:
+            self.setup_data(block)
             self.simulator = block.submit() if block is not None else Qianyi_DP.simulator
-            self.setup_data()
             self.simulator.input_data({"mesh_list": self.simulated_objects, "sewings": self.sewings})
         except Exception as exc:
             sim._discard_payload(keep_colors=True)

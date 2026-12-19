@@ -1,22 +1,9 @@
-"""Solver selection and the solver parameter block, as scene data.
+"""Scene properties shared by the solver panel and the public fitting API.
 
-The engine reads its tuning from a flat name -> float map (`set_parameters`).
-This module gives that map a UI: one enumeration for the solver, one typed
-property per parameter (float, int, bool or enum, so the panel shows a slider,
-a number field or a dropdown as appropriate), and a custom key/value list for
-parameters that do not have a dedicated property yet - a new engine knob can be
-used from the UI without touching this file.
-
-`SolverParams.as_dict()` returns exactly the map the engine expects, and the
-capture package records it verbatim, so a captured scene can be re-run with the
-parameters it was tuned with.
-
-Defaults are the engine's own defaults, not a tuned scene's values. Only
-parameters the engine actually reads are listed (verified against the engine
-sources): a knob that was removed from the engine must not come back as a UI
-switch that does nothing.
+Defaults belong to the frontend. The engine accepts incremental numeric
+updates, so all managed settings are resolved together before submission.
 """
-
+from types import MappingProxyType
 import json
 import time
 
@@ -87,18 +74,29 @@ PLANAR_MODELS = _enum((0, "Spring-mass"), (1, "FEM_BW"))
 LINEAR_SOLVERS = _enum((0, "PCG"), (1, "Block Jacobi"))
 
 
+# These versioned values also supply the RNA defaults for unset properties.
+FITTING_V1 = MappingProxyType(dict(
+    step_h=0.0045, linear_solver_type=0, pd_iters=2, pd_first_linear_iters=20,
+    linear_iters=6, pcg_levels=1, pcg_spacing=6, pcg_min_iters=8, pcg_weight=1.,
+    pd_step_regularization=18., friction_radial_blend=.20,
+    pd_regularization_speed=.015, warm_start=2,
+))
+
 # Order is the panel order; the group name becomes a collapsible sub-panel.
 PARAMETERS = (
-    ParameterSpec("step_h", "Substep (s)", FLOAT, 0.0045, 1e-5, 0.05, "Time",
+    ParameterSpec("step_h", "Substep (s)", FLOAT, FITTING_V1["step_h"], 1e-5, 0.05, "Time",
                   "Substep size the simulation manager feeds the engine"),
     ParameterSpec("smooth_times", "Smoothing passes", INT, 5, 0, 100, "Time",
                   "Frame-end Laplacian smoothing passes (anti blow-up)"),
 
-    ParameterSpec("pd_iters", "Outer iterations", INT, 5, 1, 100, "Solver"),
-    ParameterSpec("linear_iters", "Linear iterations", INT, 2, 1, 50, "Solver"),
+    ParameterSpec("pd_iters", "Outer iterations", INT, FITTING_V1["pd_iters"], 1, 100, "Solver"),
+    ParameterSpec("pd_first_linear_iters", "First PCG iterations", INT,
+                  FITTING_V1["pd_first_linear_iters"], 0, 256, "Solver",
+                  "Zero uses the regular linear budget for the first solve"),
+    ParameterSpec("linear_iters", "Linear iterations", INT, FITTING_V1["linear_iters"], 1, 50, "Solver"),
     ParameterSpec("pd_hessian_every", "Assemble every N", INT, 1, 1, 10, "Solver",
                   "Chord / modified Newton: reuse the assembled Hessian for N-1 iterations; 2 is a faster experimental setting"),
-    ParameterSpec("linear_solver_type", "Linear solver", ENUM, 0, group="Solver",
+    ParameterSpec("linear_solver_type", "Linear solver", ENUM, FITTING_V1["linear_solver_type"], group="Solver",
                   description="Block Jacobi diverges on non-diagonally-dominant meshes",
                   items=LINEAR_SOLVERS),
     ParameterSpec("mask_stiff", "Mask stiffness", FLOAT, 2e3, 0.0, 1e6, "Solver"),
@@ -106,6 +104,20 @@ PARAMETERS = (
     ParameterSpec("gravity", "Gravity (m/s^2)", FLOAT, -9.8, -1e3, 1e3, "Solver"),
     ParameterSpec("average_mass_by_cloth", "Average mass", BOOL, False, group="Solver",
                   description="Share the total cloth mass over all cloth vertices"),
+
+    ParameterSpec("pcg_levels", "Coarse levels", INT, FITTING_V1["pcg_levels"], 0, 4, "PDNewton"),
+    ParameterSpec("pcg_spacing", "Coarse spacing", INT, FITTING_V1["pcg_spacing"], 2, 64, "PDNewton"),
+    ParameterSpec("pcg_min_iters", "Coarse iteration threshold", INT,
+                  FITTING_V1["pcg_min_iters"], 0, 256, "PDNewton"),
+    ParameterSpec("pcg_weight", "Coarse weight", FLOAT, FITTING_V1["pcg_weight"], 0, 10, "PDNewton"),
+    ParameterSpec("pd_step_regularization", "Step regularization", FLOAT,
+                  FITTING_V1["pd_step_regularization"], 0, 10000, "PDNewton"),
+    ParameterSpec("pd_regularization_speed", "Regularization speed (m/s)", FLOAT,
+                  FITTING_V1["pd_regularization_speed"], 0, 100, "PDNewton"),
+    ParameterSpec("friction_radial_blend", "Radial friction blend", FLOAT,
+                  FITTING_V1["friction_radial_blend"], 0, .5, "PDNewton"),
+    ParameterSpec("warm_start", "Warm start mode", INT, FITTING_V1["warm_start"], 0, 3, "PDNewton"),
+    ParameterSpec("pd_drag_follow", "Drag follow", FLOAT, .7, 0, 1, "PDNewton"),
 
     ParameterSpec("velocity_damping", "Velocity damping (1/s)", FLOAT, 0.5, 0.0, 100.0, "Damping",
                   "End-of-step velocity floor"),
@@ -210,59 +222,18 @@ class SolverParams(PropertyGroup):
         return float(raw)
 
     def as_dict(self):
-        values = {spec.name: self.numeric_value(spec) for spec in PARAMETERS}
-        for entry in self.custom:
-            key = entry.key.strip()
-            if key:
-                values[key] = float(entry.value)
-        return values
+        """Return the complete numeric block for scene capture and panel application."""
+        from .solver_settings import resolve
+        return resolve(self).numeric()
 
     def load_defaults(self):
-        for spec in PARAMETERS:
-            setattr(self, spec.name, spec.default)
+        from .solver_settings import commit
+        commit(self, SOLVERS[0], {spec.name: spec.default for spec in PARAMETERS})
 
     def load_values(self, values):
-        """Apply a parameter map.
-
-        Returns ``(known, custom)``: how many names went into the typed
-        properties and how many were kept as custom entries (a name this UI
-        does not know about is still usable).
-        """
-        known = {spec.name: spec for spec in PARAMETERS}
-        known_count = 0
-        custom_count = 0
-        for name, value in (values or {}).items():
-            spec = known.get(name)
-            if spec is None:
-                entry = self._custom_entry(name)
-                entry.value = float(value)
-                custom_count += 1
-            elif spec.kind == BOOL:
-                setattr(self, name, bool(value))
-                known_count += 1
-            elif spec.kind == ENUM:
-                setattr(self, name, str(int(value)))
-                known_count += 1
-            elif spec.kind == INT:
-                # as_dict() exports every field as a float, but Blender
-                # rejects floats even for whole-number iteration counts.
-                number = float(value)
-                if not number.is_integer():
-                    raise ValueError(f"{name} requires a whole number")
-                setattr(self, name, int(number))
-                known_count += 1
-            else:
-                setattr(self, name, value)
-                known_count += 1
-        return known_count, custom_count
-
-    def _custom_entry(self, key):
-        for entry in self.custom:
-            if entry.key == key:
-                return entry
-        entry = self.custom.add()
-        entry.key = key
-        return entry
+        """Validate and import a flat numeric JSON map, including developer keys."""
+        from .solver_settings import import_values
+        return import_values(self, values)
 
     def add_custom(self, key="", value=0.0):
         entry = self.custom.add()
@@ -282,20 +253,20 @@ class SolverParams(PropertyGroup):
         return True
 
     def import_file(self, path):
+        from .solver_settings import unique_fields
         with open(path, "r", encoding="utf-8") as handle:
-            return self.load_values(json.load(handle))
+            return self.load_values(json.load(handle, object_pairs_hook=unique_fields))
 
     def apply_to_engine(self):
-        """Hand the solver name and the parameter block to the engine module."""
-        import Qianyi_DP as qydp
-
-        values = self.as_dict()
-        simulator = qydp.simulator
-        simulator.set_solver(self.solver_name)
-        simulator.set_parameters(values)
+        """Apply directly from the panel, retiring any previous stepped binding."""
+        from ..qyapi import sim
+        from .solver_settings import resolve
+        block = resolve(self)
+        sim._before_panel_application()
+        engine = block.submit()
         self.last_applied = (
-            f"{self.solver_name}, {len(values)} parameters at {time.strftime('%H:%M:%S')}")
-        return simulator
+            f"{self.solver_name}, {len(block.numeric())} parameters at {time.strftime('%H:%M:%S')}")
+        return engine
 
 
 class CaptureProps(PropertyGroup):

@@ -25,6 +25,7 @@ import bpy
 import numpy as np
 
 from .errors import QyapiError
+from ..model import solver_settings as settings
 from ..model.model_data import refresh_all_uuids
 from ..simulation.simulation_manager import participation_objects, simulation_manager
 from ..utilities.console import console_print, console
@@ -34,11 +35,6 @@ MODE_PREPARED = "prepared"
 MODE_STEPPING = "stepping"
 MODE_LIVE = "live"
 MODE_FAILED = "failed"
-
-# The engine subdivides nothing at this size: one call is one substep. 4.5 ms is
-# the value the add-on ships with (the solver panel's own default).
-DEFAULT_STEP_H = 0.0045
-
 
 class _Session:
     """What the surface knows about the run: one place, one truth."""
@@ -52,16 +48,13 @@ class _Session:
         self.substeps = 0
         self.wall_time = 0.0
         self.step_h = None
-        self.solver = None
-        self.solver_source = None
-        self.parameters_source = None
-        self.parameter_count = 0
         self.last_error = None
         self.prepared_summary = None
         self.run_id = None
         self.unsynced = False
         self.targets = {}
         self.binding = None
+        self.settings = None
 
 
 _session = _Session()
@@ -111,7 +104,7 @@ def _require_synced():
 
 def _input_key():
     """Fingerprint ordered roles and material inputs without a GPU readback."""
-    records = []
+    records = [_scene().session_uid]
     for obj in participation_objects():  # Different mesh and material records per RNA object.
         props = obj.qmyi_simulation_props
         key = (obj.session_uid, obj.data.session_uid, len(obj.data.vertices), props.collision_layer)
@@ -132,24 +125,125 @@ def _input_key():
 
 
 def _check_run(run_id):
-    if (simulation_manager.running or not _session.prepared or run_id != _session.run_id
+    if (simulation_manager.running or not _session.prepared or not isinstance(run_id, str)
+            or run_id != _session.run_id
             or _session.binding != _input_key()):
         raise QyapiError("Simulation inputs or binding changed", code="STALE_RUN",
                          hint="Prepare again before stepping.")
 
 
-def _apply_parameters(solver, values):
-    """Hand the solver name and the parameter block to the engine."""
-    import Qianyi_DP as qydp
+def parameter_schema():
+    """Return managed names, types, bounds, units and solver applicability."""
+    return settings.schema()
 
-    engine = qydp.simulator
-    known = tuple(engine.get_all_solver())
-    if solver not in known:
-        raise QyapiError(f"unknown solver {solver!r}",
-                         (f"the engine offers: {', '.join(known)}",))
-    engine.set_solver(solver)
-    engine.set_parameters({str(key): float(value) for key, value in values.items()})
-    return engine
+
+def presets():
+    """List versioned fitting presets and their explicit parameter overlays."""
+    return settings.presets()
+
+
+def _resolve(**options):
+    panel = _solver_panel()
+    if panel is None:
+        raise QyapiError("The scene has no solver settings")
+    try:
+        return settings.resolve(panel, **options)
+    except settings.SettingError as exc:
+        raise QyapiError(str(exc), entity=exc.field, hint="See sim.parameter_schema().") from exc
+
+
+def _diff(before, after):
+    changes = {}
+    for key in sorted(before.values.keys() | after.values.keys()):  # Named configuration fields.
+        a, b = before.values.get(key), after.values.get(key)
+        if a != b:
+            changes[key] = {"scene": a, "run": b}
+    if before.solver != after.solver:
+        changes["solver"] = {"scene": before.solver, "run": after.solver}
+    return changes
+
+
+def _report(block, run_id=None):
+    row = block.report()
+    row["apply_on_start"] = bool(_solver_panel().apply_on_start)
+    if run_id is not None:
+        row.update(source="run", run_id=run_id, scene_differences=_diff(_resolve(), block))
+    else:
+        row.update(source="scene", stored=[k for k, v in block.origins.items() if v != "default"])
+    return row
+
+
+def parameters(source="scene"):
+    """Inspect scene settings or the current run's frontend submission, without engine readback."""
+    if not isinstance(source, str):
+        raise QyapiError("Choose scene or run", entity="source")
+    if source == "scene":
+        return _report(_resolve())
+    if source != "run":
+        raise QyapiError("Choose scene or run", entity="source")
+    if simulation_manager.running:
+        if simulation_manager.live_settings is None:
+            raise QyapiError("Live settings are externally controlled", code="EXTERNAL_SETTINGS")
+        return _report(simulation_manager.live_settings, simulation_manager.live_id)
+    _check_run(_session.run_id)
+    return _report(_session.settings, _session.run_id)
+
+
+def _require_idle():
+    _require_synced()
+    if simulation_manager.running or _session.mode == MODE_STEPPING:
+        raise QyapiError("Stop simulation before editing settings", code="RUN_ACTIVE")
+
+
+def _before_panel_application():
+    _require_idle()
+    _discard_payload(keep_colors=True)
+
+
+def configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=None):
+    """Write a validated scene edit or persist one synchronized run. Does not save the file."""
+    _require_idle()
+    options = (solver, parameters, step_h, preset)
+    panel = _solver_panel()
+    if run_id is not None:
+        if any(v is not None for v in options):
+            raise QyapiError("Specify run_id alone", entity="run_id")
+        _check_run(run_id)
+        block = _session.settings
+        solver, fields = block.solver, block.values
+    else:
+        if (solver is None and preset is None and step_h is None
+                and (parameters is None or isinstance(parameters, dict) and not parameters)):
+            raise QyapiError("Provide a solver, a preset, parameters, a step limit or a run_id")
+        block = _resolve(solver=solver, parameters=parameters, step_h=step_h,
+                         preset=preset, editing=True)
+        fields = {k: v for k, v in block.values.items() if block.origins[k] in ("caller", "preset")}
+        if preset is not None:
+            solver = block.solver
+    try:
+        before = settings.resolve(panel)
+    except settings.SettingError:
+        # An explicit edit can resolve an old duplicate entry.
+        before = None
+    try:
+        stored = settings.commit(panel, solver, fields)
+    except Exception as exc:
+        raise QyapiError(str(exc), code="WRITE_FAILED", entity=getattr(exc, "field", None)) from exc
+    if _session.prepared and stored.identifier != _session.settings.identifier:
+        _discard_payload(keep_colors=True)
+    result = _report(stored)
+    result["changed"] = {k: stored.values[k] for k in fields
+                         if before is None or before.values.get(k) != stored.values[k]}
+    if solver is not None and (before is None or before.solver != stored.solver):
+        result["changed"]["solver"] = stored.solver
+    result["undo_step"] = bool(_end_write("configure solver settings"))
+    return result
+
+
+def _source(block):
+    if "caller" in block.origins.values():
+        return "caller"
+    return "preset" if block.preset else "scene"
 
 
 def status():
@@ -162,15 +256,18 @@ def status():
     manager = simulation_manager
     live = bool(getattr(manager, "running", False))
     mode = MODE_LIVE if live else _session.mode
+    block = manager.live_settings if live else _session.settings if _session.prepared else None
     scene = _scene()
     frame_hint = None
-    step_h = float(_session.step_h) if _session.step_h else None
+    step_h = block.values["step_h"] if block else None
     if scene is not None and getattr(scene, "qmyi", None) is not None:
         frame_hint = float(getattr(scene.qmyi.simulation, "next_n_frames", 0) or 0) or None
     return {
         "mode": mode,
         "prepared": bool(_session.prepared),
-        "run_id": _session.run_id if _session.prepared else None,
+        "run_id": manager.live_id if live else (_session.run_id if _session.prepared else None),
+        "configuration_id": block.identifier if block else None,
+        "external_settings": bool(live and block is None),
         "unsynced": _session.unsynced,
         "engine_bound": manager.simulator is not None,
         "live_running": live,
@@ -178,16 +275,16 @@ def status():
         "substeps": int(_session.substeps),
         "wall_time_s": round(float(_session.wall_time), 6),
         "step_h_s": step_h,
-        "solver": _session.solver,
-        "solver_source": _session.solver_source,
-        "parameters_source": _session.parameters_source,
-        "parameter_count": int(_session.parameter_count),
+        "solver": block.solver if block else None,
+        "solver_source": block.solver_source if block else None,
+        "parameters_source": _source(block) if block else None,
+        "parameter_count": len(block.values) if block else 0,
         "last_error": _session.last_error,
         "panel_next_n_frames": frame_hint,
     }
 
 
-def prepare(solver=None, parameters=None, step_h=None):
+def prepare(solver=None, parameters=None, step_h=None, *, preset=None):
     """Make the scene runnable and bind it to the engine.
 
     Walks the order the engine needs: refresh the identities, test every
@@ -195,9 +292,8 @@ def prepare(solver=None, parameters=None, step_h=None):
     payload (which regenerates a mesh whose granularity changed) and hand it to
     the engine. Repeatable: the same arguments leave the same bound state.
 
-    ``solver`` and ``parameters`` are the caller's values when they are given;
-    otherwise the scene's solver panel supplies them, and the summary says
-    which one it was. ``step_h`` is seconds per engine substep.
+    Scene settings are overlaid by the optional preset and caller values.
+    Step limits are in seconds. Only configure writes solver settings to the scene.
     """
     _require_synced()
     manager = simulation_manager
@@ -211,58 +307,36 @@ def prepare(solver=None, parameters=None, step_h=None):
     if invalid:
         _refuse_invalid(invalid, "simulation preparation")
 
-    panel = _solver_panel()
-    values = None
-    solver_source = "caller" if solver is not None else "scene"
-    parameters_source = "caller" if parameters is not None else "scene"
-    if solver is None:
-        if panel is None:
-            raise QyapiError("no solver name was given and the scene has no solver panel")
-        solver = str(panel.solver_name)
-    if parameters is None:
-        if panel is None:
-            raise QyapiError("no parameters were given and the scene has no solver panel")
-        values = dict(panel.as_dict())
-    else:
-        values = {str(key): float(value) for key, value in dict(parameters).items()}
-
-    if step_h is None:
-        raw = values.get("step_h")
-        if raw is None and panel is not None:
-            raw = getattr(panel, "step_h", None)
-        step_h = float(raw) if raw is not None else DEFAULT_STEP_H
-    step_h = float(step_h)
-    if not np.isfinite(step_h) or not step_h > 0.0:
-        raise QyapiError(f"step_h must be positive, got {step_h}")
-
-    # Keep the native subdivision limit aligned with the advertised step.
-    values["step_h"] = step_h
-    if not np.isfinite(tuple(values.values())).all():
-        raise QyapiError("Solver parameters must be finite", code="INVALID_REQUEST")
-    engine = _apply_parameters(str(solver), values)
-    # A new payload starts a new run, including when preparation fails
-    # after rebinding the solver. Never report totals from the old run.
-    _session.clear()
+    block = _resolve(solver=solver, parameters=parameters, step_h=step_h, preset=preset)
+    scene = _resolve()
+    import Qianyi_DP
+    if block.solver not in Qianyi_DP.simulator.get_all_solver():
+        raise QyapiError(f"Unavailable solver {block.solver!r}", entity="solver")
+    solver, values = block.solver, block.values
+    solver_source, parameters_source = block.solver_source, _source(block)
+    step_h = values["step_h"]
+    # Once submission starts, an exception may leave the native map partially changed.
+    _discard_payload(keep_colors=True)
     try:
+        manager.simulator = block.submit()
         manager.setup_data()
-    except ValueError as error:
-        raise QyapiError(str(error)) from error
-    manager.simulator = engine
-    engine.input_data({"mesh_list": manager.simulated_objects, "sewings": manager.sewings})
-
-    summary = _payload_summary(manager, solver, values, solver_source,
-                               parameters_source, step_h)
+        manager.simulator.input_data({"mesh_list": manager.simulated_objects, "sewings": manager.sewings})
+        summary = _payload_summary(manager, solver, values, solver_source, parameters_source, step_h)
+        binding = _input_key()
+        summary["participants"] = _participants(manager)
+    except Exception as error:
+        _discard_payload(keep_colors=True)
+        _session.mode = MODE_FAILED
+        _session.last_error = str(error)
+        raise QyapiError(str(error), code="SOLVER_FAILED") from error
     _session.mode = MODE_PREPARED
     _session.prepared = True
     _session.run_id = uuid.uuid4().hex
-    _session.binding = _input_key()
-    summary["run_id"] = _session.run_id
-    summary["participants"] = _participants(manager)
+    _session.binding = binding
+    _session.settings = block
+    summary.update(block.report(), run_id=_session.run_id, scene_differences=_diff(scene, block),
+                   apply_on_start=bool(_solver_panel().apply_on_start))
     _session.step_h = step_h
-    _session.solver = str(solver)
-    _session.solver_source = solver_source
-    _session.parameters_source = parameters_source
-    _session.parameter_count = len(values)
     _session.last_error = None
     from copy import deepcopy
     _session.prepared_summary = deepcopy(summary)
@@ -368,7 +442,7 @@ def step(frames=1, dt=None):
     frames = int(frames)
     if frames < 1:
         raise QyapiError(f"frames must be at least 1, got {frames}")
-    step_h = float(dt) if dt is not None else float(_session.step_h or DEFAULT_STEP_H)
+    step_h = float(dt) if dt is not None else float(_session.step_h)
     if not np.isfinite(step_h) or not step_h > 0.0:
         raise QyapiError(f"dt must be positive, got {step_h}")
 
@@ -416,7 +490,11 @@ def step(frames=1, dt=None):
 
 
 def start():
-    """Start the timer-driven run a human watches in the viewport."""
+    """Start live with the current prepared submission or the scene settings."""
+    return _start(use_prepared=True)
+
+
+def _start(*, use_prepared):
     _require_synced()
     manager = simulation_manager
     if _session.mode == MODE_STEPPING:
@@ -432,23 +510,16 @@ def start():
         # through a popup in a UI session) out of a scripted call.
         _refuse_invalid(invalid, "simulation")
 
-    panel = _solver_panel()
-    restore = None
-    if panel is not None and _session.parameters_source == "caller":
-        # The caller's parameters won: the panel must not overwrite them.
-        restore = panel.apply_on_start
-        panel.apply_on_start = False
+    prepared = None
+    if use_prepared and _session.prepared:
+        _check_run(_session.run_id)
+        prepared = _session.settings
     try:
-        started = manager.start_simulation()
+        started = manager.start_simulation(prepared)
     except ValueError as error:
-        _session.clear()
-        raise QyapiError(str(error)) from error
-    finally:
-        if panel is not None and restore is not None:
-            panel.apply_on_start = restore
+        raise QyapiError(str(error), entity=getattr(error, "field", None)) from error
     if not started:
         raise QyapiError("the run was refused", ("call qyapi.sim.status() to see why",))
-    _session.mode = MODE_LIVE
     return status()
 
 
@@ -461,8 +532,7 @@ def stop():
     # The frame-driven flavour installs its own handler; end it as well so a
     # stop from here really stops whatever is running.
     manager.stop_simulation_with_animation()
-    _session.mode = MODE_IDLE
-    _session.prepared = False
+    _session.clear()
     return status()
 
 
@@ -541,7 +611,7 @@ def _plain(value):
     return value
 
 
-def _discard_payload():
+def _discard_payload(*, keep_colors=False):
     """Retire the index table and stop its consumers before another prepare."""
     manager = simulation_manager
     if manager.running:
@@ -550,7 +620,8 @@ def _discard_payload():
     manager.simulated_objects.clear()
     manager.world_matrixs.clear()
     manager.sewings.clear()
-    manager.colored_objects.clear()
+    if not keep_colors:
+        manager.colored_objects.clear()
     manager.simulator = None
     _session.clear()
 

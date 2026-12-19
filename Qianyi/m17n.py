@@ -1866,9 +1866,9 @@ translations_tuple = (
         ("zh_HANS", "用一段与两条边相切的圆弧替换该角", (False, ())),
     ),
     (
-        ("*", "Reset every parameter to the engine default"),
+        ("*", "Restore Qianyi solver defaults"),
         (("bpy.types.QMYI_OT_solver_load_defaults",), ()),
-        ("zh_HANS", "把所有参数重置为引擎默认值", (False, ())),
+        ("zh_HANS", "恢复牵衣的求解器默认设置", (False, ())),
     ),
     (
         ("Operator", "Reset UV"),
@@ -2660,6 +2660,19 @@ translations_tuple = (
         (("bpy.types.NODE_MT_custom_menu",), ()),
         ("zh_HANS", "", (False, ())),
     ),
+    (("*", "First PCG iterations"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "首轮 PCG 迭代次数", (False, ()))),
+    (("*", "Zero uses the regular linear budget for the first solve"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "设为零时首轮使用常规线性迭代次数", (False, ()))),
+    (("*", "Coarse levels"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "粗网格层数", (False, ()))),
+    (("*", "Coarse spacing"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "粗网格间距", (False, ()))),
+    (("*", "Coarse weight"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "粗网格权重", (False, ()))),
+    (("*", "Coarse iteration threshold"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "启用粗网格的迭代阈值", (False, ()))),
+    (("*", "Step regularization"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "步长正则化", (False, ()))),
+    (("*", "Regularization speed (m/s)"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "正则化速度阈值（米/秒）", (False, ()))),
+    (("*", "Radial friction blend"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "径向摩擦混合", (False, ()))),
+    (("*", "Warm start mode"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "热启动模式", (False, ()))),
+    (("*", "Drag follow"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "拖拽跟随强度", (False, ()))),
+    (("*", "Apply Fitting Preset"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "应用试穿预设", (False, ()))),
+    (("*", "External solver settings"), (("Qianyi/model/solver_params.py",), ()), ("zh_HANS", "由外部控制求解设置", (False, ()))),
 )
 
 translations_dict = {}

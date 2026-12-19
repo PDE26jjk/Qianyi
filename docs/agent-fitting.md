@@ -57,6 +57,31 @@ samples fail on apply by default. Explicitly request `outside="project"` to use
 the nearest boundary. Use `apply(plan, old, old["vertices"])` and reuse the plan
 for UVs. Use `pins=True` for isolated constraints. Write against the new snapshot.
 
+## Fit settings and handoff
+
+Use `help("solver")` and the [solver configuration reference](agent-api.md#choosing-and-saving-solver-settings)
+to inspect defaults and stored overrides. The cuff example uses a shorter
+step than the fitting default. It writes the validated run to the scene
+with `sim.configure(run_id=...)` before each save and compares the managed
+configuration identifier on both reopens.
+
+For already fitted clothing, begin with the scene settings and check the
+position of a waist or shoulder landmark as well as strain and intersections.
+For a first closure from separated panels, inspect intermediate samples.
+In a two-square example with a 20 mm gap and a 10 mm mesh spacing,
+the default fit showed transient intersections even with closed stitches.
+A temporary `sim.prepare(step_h=0.00225, parameters={"pd_iters": 4})`
+avoided intersections at the sampled times in three runs. This costs more
+updates per simulated second and needs checking on the intended garment.
+Restore the same starting pose between trials.
+
+Record the actual backend build, configuration identifier and unverified
+keys. Ensure automatic application is enabled for a managed UI handoff.
+To preserve a chosen experiment, synchronize it, configure the scene by
+its run ID and save the file. Reload and compare `sim.parameters()` with
+the saved block before continuing. A matching managed configuration cannot
+guarantee identical trajectories across runs or different engines.
+
 ## Simulate, diagnose and recover
 
 Save a placement with `poses.save` before starting. Restore validates all panel
@@ -105,7 +130,8 @@ other GPU builds are separate checks. The cuff was sensitive to initial spacing,
 orientation and integration step. The recorded settings are specific to this
 fixture and do not establish general collision robustness.
 
-For regression work, run `tools/probe_agent_garment.py` and
+For regression work, run `tools/probe_solver_settings.py`,
+`tools/probe_agent_garment.py` and
 `tools/probe_agent_api.py` in separate background factory-startup processes.
 Run `tools/check_sewing_pairs.py -- --sweep` for the additional 700 grids.
 Run `tools/probe_garment_undo.py` only in a disposable foreground-capable

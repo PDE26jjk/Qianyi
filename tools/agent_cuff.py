@@ -86,7 +86,9 @@ def fit(api, height):
     for sample in (before,after):
         assert sample["self_pairs"] == sample["collider_pairs"] == 0, sample
     assert after["max_gap_mm"] < .01 and after["strain_p99"] < .1, after
-    return {"height_mm":height,"before":before,"after":after,"owners":owners,
+    saved = api.sim.configure(run_id=session["run_id"])
+    assert saved["configuration_id"] == session["configuration_id"]
+    return {"configuration_id":saved["configuration_id"],"height_mm":height,"before":before,"after":after,"owners":owners,
             "pairs":session["stitches"],"steps":result["substeps"]}
 
 
@@ -107,6 +109,7 @@ def main():
     base = str(folder/"first.blend")
     bpy.ops.wm.save_as_mainfile(filepath=base)
     bpy.ops.wm.open_mainfile(filepath=base,load_ui=False)
+    assert api.sim.parameters()["configuration_id"] == first["configuration_id"]
     sketch=api.patterns.export_spec("OF")["sketch"]
     sketch["outline"]["vertices"][2][1]=180
     sketch["outline"]["vertices"][3][1]=180
@@ -118,6 +121,7 @@ def main():
     revised=str(folder/"revised.blend")
     bpy.ops.wm.save_as_mainfile(filepath=revised)
     bpy.ops.wm.open_mainfile(filepath=revised,load_ui=False)
+    assert api.sim.parameters()["configuration_id"] == second["configuration_id"]
     api.data.mesh.rebuild()
     assert api.patterns.export_spec("OB")["sketch"]["outline"]["vertices"][2][1]==180
     assert len(api.data.sewing.read_many())==6

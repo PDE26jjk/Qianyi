@@ -39,7 +39,7 @@ class SimulationProps(PropertyGroup):
             self.simulation_with_animation = False
             self.play_frame_cache = False
             try:
-                qmyi_sim.start()
+                qmyi_sim._start(use_prepared=False)
             except QyapiError as error:
                 # The manager refused (an invalid pattern); put the switch back
                 # so the UI does not claim a run that never started.
@@ -83,7 +83,7 @@ class SimulationProps(PropertyGroup):
             try:
                 started = simulation_manager.start_simulation_with_animation()
             except ValueError as error:
-                report_error(str(error), ("Check the pending patterns and sewing spans.",))
+                report_error(str(error))
                 started = False
             if not started:
                 _reset_in_progress = True

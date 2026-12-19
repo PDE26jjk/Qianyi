@@ -32,7 +32,10 @@ class QY_PT_solver(VIEW_3D_PT_qmyi_base):
         row.operator("qmyi.solver_apply_parameters", icon='PLAY')
         row.operator("qmyi.solver_load_defaults", icon='LOOP_BACK')
         row.operator("qmyi.solver_import_json", text="", icon='IMPORT')
+        layout.operator("qmyi.solver_fitting", icon='PRESET')
         layout.prop(solver, "apply_on_start")
+        if not solver.apply_on_start:
+            layout.label(text="External solver settings", icon='INFO')
         layout.prop(solver, "developer_mode")
         if solver.last_applied:
             layout.label(text=solver.last_applied, icon='CHECKMARK')
@@ -44,8 +47,12 @@ def _make_group_panel(group, specs, index):
     def draw(self, context):
         solver = context.scene.qmyi.solver
         column = self.layout.column(align=True)
-        for spec in specs:
-            column.prop(solver, spec.name)
+        for spec in specs:  # One widget per RNA property.
+            legacy = next((entry for entry in solver.custom if entry.key.strip() == spec.name), None)
+            if legacy and not solver.is_property_set(spec.name):
+                column.prop(legacy, "value", text=spec.label)
+            else:
+                column.prop(solver, spec.name)
 
     def poll(cls, context):
         if not developer_only:
@@ -161,19 +168,37 @@ class ApplySolverParametersOperator(bpy.types.Operator):
             values = solver.as_dict()
             solver.apply_to_engine()
         except Exception as error:
-            self.report({'ERROR'}, f"engine not available: {error}")
+            self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
         self.report({'INFO'}, f"applied {solver.solver_name} and {len(values)} parameters")
+        return {'FINISHED'}
+
+
+class FittingPresetOperator(bpy.types.Operator):
+    bl_idname = "qmyi.solver_fitting"
+    bl_label = "Apply Fitting Preset"
+
+    def execute(self, context):
+        from ...qyapi import sim, QyapiError
+        try:
+            sim.configure(preset="fitting_v1")
+        except QyapiError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
         return {'FINISHED'}
 
 
 class LoadSolverDefaultsOperator(bpy.types.Operator):
     bl_idname = "qmyi.solver_load_defaults"
     bl_label = "Load Defaults"
-    bl_description = "Reset every parameter to the engine default"
+    bl_description = "Restore Qianyi solver defaults"
 
     def execute(self, context):
-        context.scene.qmyi.solver.load_defaults()
+        try:
+            context.scene.qmyi.solver.load_defaults()
+        except ValueError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
         return {'FINISHED'}
 
 
@@ -228,6 +253,7 @@ classes = (
     QY_PT_capture,
     QY_UL_custom_parameter,
     ApplySolverParametersOperator,
+    FittingPresetOperator,
     LoadSolverDefaultsOperator,
     ImportSolverParametersOperator,
     AddCustomParameterOperator,

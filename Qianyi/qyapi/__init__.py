@@ -238,9 +238,9 @@ _ENTRY_POINTS = (
      "no arguments"),
     ("sim.status()", "mode, prepared flag, engine binding, substeps, solver and last error",
      "no arguments"),
-    ("sim.prepare(solver=None, parameters=None, step_h=None)",
+    ("sim.prepare(solver=None, parameters=None, step_h=None, *, preset=None)",
      "validate the outlines, apply solver parameters, build the payload and bind the engine",
-     "solver: name (str), parameters: name -> float (dict), step_h: seconds (float)"),
+     "solver: name (str), parameters: managed overrides, step_h: seconds, preset: optional name"),
     ("sim.step(frames=1, dt=None)", "advance the engine synchronously and return metrics",
      "frames: engine substeps (int >= 1), dt: seconds per substep (float)"),
     ("sim.start()", "start the timer-driven run a human watches",
@@ -450,6 +450,13 @@ rows containing owner, mesh_signature, space and only the desired fields.
 Use refs.describe to distinguish instances sharing the same sketch.
 data.sewing.read returns local pairs with an owner on each side.
 data.mapping.build takes material XY in mm. Outside points default to rejection.
+""",
+    "solver": """sim.parameter_schema() lists managed names, units and ranges.
+sim.presets() expands fitting_v1. Unset properties inherit frontend defaults.
+sim.prepare overlays the optional preset and caller values on the scene.
+sim.parameters(source="run") describes the submitted block, not native readback.
+After synchronization, sim.configure(run_id=token) persists the managed fields
+in the scene. Save the file separately. Developer keys can survive a file load.
 """,
     "runs": """sim.prepare returns a fresh run_id and ordered participants with offsets.
 sim.step eagerly updates Blender. data.simulation.advance(run_id, duration_s=...,

@@ -4,6 +4,7 @@ import struct
 import tempfile
 import threading
 import time
+import uuid
 from collections import deque
 
 import bpy
@@ -17,11 +18,13 @@ from ..utilities.report import report_error
 from .task_manager import task_mgr
 
 
-def animation_frame_timing(scene):
+def animation_frame_timing(scene, solver_limit=None):
     """Split one timeline frame into equal engine calls, including fractional FPS."""
     frame_dt = scene.render.fps_base / scene.render.fps
     props = scene.qmyi
-    limit = props.solver.step_h if props.simulation.animation_use_solver_step else 0.001
+    limit = solver_limit if solver_limit is not None else props.solver.step_h
+    if not props.simulation.animation_use_solver_step:
+        limit = 0.001
     updates = max(1, math.ceil(frame_dt / limit))
     # Blender and the engine store step_h in single precision. At an exact
     # frame divisor, rounding the stored limit down can add an extra call.
@@ -227,6 +230,8 @@ class SimulationManager:
             return
 
         self.running = False
+        self.live_settings = None
+        self.live_id = None
         self.run_count = 0
         # Blender identifies a timer by the callable's identity.
         self._apply_timer = self._apply_blender_data
@@ -289,7 +294,9 @@ class SimulationManager:
             self.new_cloth_data_available = True
 
     def _step_h(self):
-        """Substep size from the solver panel, falling back to the shipped 4.5 ms."""
+        """Use the bound time limit until the next managed start."""
+        if self.running and self.live_settings is not None:
+            return self.live_settings.values["step_h"]
         scene = bpy.context.scene
         if scene is not None and hasattr(scene, "qmyi"):
             solver = getattr(scene.qmyi, "solver", None)
@@ -340,14 +347,6 @@ class SimulationManager:
         if not self.running:
             return
         start = time.time()
-        import Qianyi_DP as qydp
-        self.simulator = qydp.simulator
-        if self.need_to_set_data:
-            self.simulator.input_data({'mesh_list': self.simulated_objects, 'sewings': self.sewings})
-            self.need_to_set_data = False
-            time2 = time.time() - start
-            console_print("input_data: ", time2 * 1000)
-            start = time.time()
         self._update_one_frame()
         time2 = time.time() - start
         self.record_frame(self._step_h(), time2)
@@ -481,18 +480,16 @@ class SimulationManager:
             faces_offset += len(item['triangles']) // 3
             edges_offset += len(item['edges']) // 2
 
-    def start_simulation(self):
-        """开始物理模拟"""
+    def start_simulation(self, prepared=None):
+        """Start the free run with a prepared submission or standalone scene controls."""
+        if self.running:
+            return True
         invalid = self.invalid_simulated_patterns()
         if invalid:
             self.refuse_invalid_start(invalid)
             return False
-        self._apply_panel_parameters()
-        self.setup_data()
-        if self.running:
-            return True
+        self._bind_live(prepared)
         self.running = True
-        self.need_to_set_data = True
         self.run_count = 0
         with self.data_lock:
             self.pending_cloth_vertices = None
@@ -513,6 +510,8 @@ class SimulationManager:
         self.running = False
         # Let an in-flight update finish before its mesh table can be discarded.
         task_mgr.disable_scheduled_task(self.simulation_task_name).wait()
+        self.live_settings = None
+        self.live_id = None
 
         if bpy.app.timers.is_registered(self._apply_timer):
             bpy.app.timers.unregister(self._apply_timer)
@@ -564,7 +563,7 @@ class SimulationManager:
             return
         if not self.running:
             return
-        update_times, update_time_step = animation_frame_timing(scene)
+        update_times, update_time_step = animation_frame_timing(scene, self._step_h())
         vertices_data = self.recode_collision_vertices(depsgraph)
         start_time = time.time()
         for i, data in enumerate(self.simulated_objects):
@@ -590,18 +589,14 @@ class SimulationManager:
         console.debug("frame:", scene.frame_current, "simulation: ", (time.time() - start_time) * 1000)
 
     def start_simulation_with_animation(self):
+        if self.running:
+            return True
         invalid = self.invalid_simulated_patterns()
         if invalid:
             self.refuse_invalid_start(invalid)
             return False
-        self._apply_panel_parameters()
-        self.setup_data()
+        self._bind_live()
         self.pending_frame_vertices = self.recode_collision_vertices(bpy.context.evaluated_depsgraph_get())
-        if self.running:
-            return True
-        import Qianyi_DP as qydp
-        self.simulator = qydp.simulator
-        self.simulator.input_data({'mesh_list': self.simulated_objects, 'sewings': self.sewings})
 
         # A run without recording leaves the previous take available. The
         # first recorded sample replaces it, including any stale tail frames.
@@ -615,26 +610,37 @@ class SimulationManager:
             bpy.app.handlers.frame_change_post.append(self._frame_changed_post_animation)
         return True
 
-    def _apply_panel_parameters(self):
-        """Hand the Solver panel to the engine when the scene asks for it.
+    def _bind_live(self, prepared=None):
+        """Validate before retiring the old binding. Fail before enabling any callbacks."""
+        from ..model.solver_settings import resolve
+        from ..qyapi import sim
+        from ..qyapi.errors import QyapiError
+        import Qianyi_DP
 
-        The panel is the UI's control surface, so a run started from the UI
-        must use it; a scene that tunes the engine programmatically clears
-        `apply_on_start` (or sets the same values in the panel).
-        """
-        scene = bpy.context.scene
-        if scene is None or not hasattr(scene, "qmyi"):
-            return
-        solver = getattr(scene.qmyi, "solver", None)
-        if solver is None or not solver.apply_on_start:
-            return
+        panel = bpy.context.scene.qmyi.solver
+        block = prepared
+        if block is None and panel.apply_on_start:
+            block = resolve(panel)
         try:
-            solver.apply_to_engine()
-        except Exception as error:
-            console.warning("Solver panel parameters were not applied: ", error)
+            sim._before_panel_application()
+        except QyapiError as exc:
+            raise ValueError(str(exc)) from exc
+        self.live_settings = None
+        self.live_id = None
+        try:
+            self.simulator = block.submit() if block is not None else Qianyi_DP.simulator
+            self.setup_data()
+            self.simulator.input_data({"mesh_list": self.simulated_objects, "sewings": self.sewings})
+        except Exception as exc:
+            sim._discard_payload(keep_colors=True)
+            raise ValueError(f"Simulation startup failed: {exc}") from exc
+        self.live_settings = block
+        self.live_id = uuid.uuid4().hex
 
     def stop_simulation_with_animation(self):
         self.running = False
+        self.live_settings = None
+        self.live_id = None
         if self._frame_changed_post_animation in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.remove(self._frame_changed_post_animation)
 

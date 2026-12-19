@@ -30,7 +30,7 @@ module whose file lives inside an extension as a policy violation.
 
 Start with the [agent fitting guide](agent-fitting.md), the [native garment
 format](garment-v1.md) and the [headless cuff example](../tools/agent_cuff.py).
-The installed index includes `help("arrays")`, `help("runs")`,
+The installed index includes `help("arrays")`, `help("runs")`, `help("solver")`,
 `help("garments")` and `help("errors")`. Use the fully qualified call name
 as a topic for its current signature. New numeric and editing calls are
 listed below.
@@ -377,7 +377,11 @@ generator into the project with `generators.create()`.
 | Call | Arguments | Returns |
 | --- | --- | --- |
 | `qyapi.sim.status()` | - | mode, prepared flag, engine binding, substeps, solver and last error |
-| `qyapi.sim.prepare(solver=None, parameters=None, step_h=None)` | solver name (str), `{name: float}`, seconds per substep | summary: solver, its source, objects, vertices, triangles, sewings, stitches, `undo_step` |
+| `qyapi.sim.parameter_schema()` | none | managed field descriptors keyed by name |
+| `qyapi.sim.presets()` | none | versioned solver presets with expanded parameters |
+| `qyapi.sim.parameters(source="scene")` | `scene` or `run` | resolved settings, origins and configuration identifier |
+| `qyapi.sim.prepare(solver=None, parameters=None, step_h=None, *, preset=None)` | solver, managed overrides, seconds, optional preset | managed settings, run ID, participants, geometry counts and scene differences |
+| `qyapi.sim.configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=None)` | edit fields or supply the current run ID alone | stored settings, changes and undo status |
 | `qyapi.sim.step(frames=1, dt=None)` | engine substeps (int >= 1), seconds per substep | metrics for the call |
 | `qyapi.sim.start()` | - | status after the timer-driven run starts |
 | `qyapi.sim.stop()` | - | status after it stops |
@@ -389,11 +393,78 @@ then `read()`. `prepare()` owns the order the engine needs: refresh identities,
 test every outline, apply the solver parameters, build the payload (regenerating
 a mesh whose granularity changed) and hand it to the engine. It is repeatable.
 
-`solver` and `parameters` are the caller's values when given; otherwise the
-scene's solver panel supplies them and the summary says so through
-`solver_source` / `parameters_source`. Parameters passed by the caller win: a
-pattern value cannot silently override them, including when `start()` is called
-afterwards.
+### Choosing and saving solver settings
+
+`sim.parameter_schema()` describes the fields managed by Qianyi. Each entry
+includes the type, unit where applicable, bounds or choices, default, group
+and applicable solvers. Prepare again to use changed settings. Use
+`sim.presets()["fitting_v1"]["parameters"]` to inspect the fitting overlay.
+The default PDNewton step is 0.0045 seconds with two outer iterations.
+The first PCG solve gets 20 iterations and the second gets 6. A first budget
+of zero uses the regular linear budget on every iteration.
+
+Unset scene fields inherit the current defaults individually. An old file
+that explicitly stored 7 outer iterations and 13 linear iterations now uses
+20 on the first round and 13 on each of the next six unless a first budget
+was saved. A custom entry for a newly managed key supplies its value when
+the typed property is unset. Conflicting definitions produce an error.
+Use `configure(parameters={...})` to explicitly settle a conflict.
+
+`prepare` starts with the scene values for the selected solver. A preset
+overlays only its listed fields, preserving independent scene choices such
+as gravity and sewing stiffness. Caller values take precedence. Passing
+`parameters={}` has the same meaning as omitting it. Two explicit step
+limits must agree at engine precision. Pass the solver name as `solver=`.
+Unknown public fields, invalid types, non-finite values and out-of-range
+values raise `QyapiError` before a new submission.
+
+```python
+sim = qyapi.sim
+print(sim.parameter_schema()["pd_first_linear_iters"])
+print(sim.presets()["fitting_v1"])
+run = sim.prepare(preset="fitting_v1", parameters={"linear_iters": 9})
+sim.step(10)
+print(sim.parameters(source="run")["scene_differences"])
+saved = sim.configure(run_id=run["run_id"])
+assert saved["configuration_id"] == run["configuration_id"]
+```
+
+`configure` changes the current Blender scene, shared by its projects.
+A partial edit writes only selected fields. A current synchronized stepped
+run ID persists the whole managed solver block, even values equal to today's
+defaults. Pass that ID alone. Stop live runs before editing and sync deferred
+work first. An incompatible edit retires the old binding. Save the Blender
+file separately. After reopening, compare the new configuration identifier
+with the saved one. Pose and garment JSON exports do not store solver history.
+
+The run query identifies what the frontend submitted. It includes the
+solver, managed `parameters`, per-key `sources`, a configuration identifier,
+`run_id` and current differences from the scene. Scene queries include
+`stored` keys. A configuration identifier covers the solver and normalized
+managed values only. It excludes the engine build, unverified developer
+keys and geometry. Verify the loaded engine independently. Older builds
+can silently ignore keys. `unverified_keys` includes custom names observed
+in this process. External engine writes are invisible. Restart Blender to
+clear unknown experimental state when comparing runs.
+
+Calling `sim.start()` after preparation carries the prepared settings into
+a fresh live binding. Standalone UI starts use the scene. With automatic
+application off, standalone starts leave the engine under external control
+and the run query raises `EXTERNAL_SETTINGS`. The toggle stays unchanged
+when editing settings. Animation keeps its own frame subdivision policy.
+
+For comparison with the former default budget, use the following temporary
+overrides on the same scene. Set `pd_first_linear_iters` to zero even when
+restoring an explicitly stored outer and linear budget.
+
+```python
+old = dict(pd_iters=5, linear_iters=2, pd_first_linear_iters=0,
+           pcg_levels=0, pcg_min_iters=10, pd_step_regularization=0,
+           friction_radial_blend=0, pd_regularization_speed=0)
+run = qyapi.sim.prepare(parameters=old)
+```
+
+### Stepping and live simulation
 
 `step()` advances the engine on the calling thread and applies the result to the
 pattern meshes before returning, so the number of engine substeps depends on the

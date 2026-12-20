@@ -6,7 +6,7 @@ Give artists and agents shared garment fitting defaults and let saved scenes car
 
 ### Requirement: Versioned fitting defaults
 
-A fresh scene SHALL use PDNewton with PCG and the following `fitting_v1` values. Loading defaults SHALL restore these managed values. Selecting the fitting preset alone SHALL preserve unrelated settings including gravity, floor, contact distances, sewing settings and material properties.
+A fresh scene SHALL use PDNewton with PCG. Loading defaults SHALL restore the current scene defaults. The explicit `fitting_v1` overlay SHALL retain the following values and preserve unrelated settings including gravity, floor, contact distances, sewing settings and material properties.
 
 | Field | Value |
 | --- | ---: |
@@ -27,7 +27,9 @@ A fresh scene SHALL use PDNewton with PCG and the following `fitting_v1` values.
 #### Scenario: Start from a blank scene
 
 - **WHEN** a new scene is inspected or prepared without overrides
-- **THEN** it selects the fitting values with two outer iterations, an initial PCG budget of 20 and a subsequent budget of 6
+- **THEN** it uses five outer iterations, an initial PCG budget of 20 and a subsequent budget of 5, with assembly every other iteration
+- **AND** smoothing uses 3 passes, drag follow is 0.1, the speed limit is 1 m/s and creep damping is 50 per second
+- **AND** vertex-face and edge-edge contacts use springs with stiffnesses of 0.42 and 0.23, edge-face stiffness is 1, stitch stiffness is 40010 and snap distance is 0.03 m
 
 #### Scenario: Apply fitting on a tuned scene
 
@@ -41,7 +43,7 @@ Every unset managed field SHALL inherit its current frontend default on load. Ex
 #### Scenario: An older scene used implicit iteration counts
 
 - **WHEN** neither iteration count is stored in an old scene
-- **THEN** preparation uses the new fitting counts without editing the file
+- **THEN** preparation uses the current scene counts without editing the file
 
 #### Scenario: A scene stored selected fields
 

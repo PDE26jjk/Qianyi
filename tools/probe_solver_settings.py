@@ -45,7 +45,11 @@ def compatibility(folder):
     assert defaults["pd_first_linear_iters"] == 20
     panel = reopen(folder / "unset.blend")
     assert sim.parameters()["stored"] == []
-    for k, v in defaults.items():  # Check each declared field against the RNA value.
+    expected = dict(smooth_times=3, pd_iters=5, linear_iters=5, pd_hessian_every=2,
+                    max_vel=1., pd_drag_follow=.1, creep_damping=50., vf_force_k=.42,
+                    ee_force_k=.23, ef_force_k=1., vf_force_type=0, ee_force_type=0,
+                    sewing_k=40010., sewing_snap_dist=.03)
+    for k, v in (defaults | expected).items():
         assert schema[k]["default"] == v and panel.as_dict()[k] == np.float32(v), k
     panel.pd_iters, panel.linear_iters = 5, 2
     panel = reopen(folder / "explicit.blend")
@@ -76,7 +80,7 @@ def runs(folder):
     api.poses.restore("start")
     temporary = sim.prepare("PDNewton", {"gravity": 0, "pcg_levels": 0}, .002)
     assert temporary["parameters"]["gravity"] == 0
-    assert temporary["parameters"]["linear_iters"] == 6
+    assert temporary["parameters"]["linear_iters"] == 5
     temporary["parameters"]["gravity"] = 1
     assert sim.parameters("run")["parameters"]["gravity"] == 0
     refused("STALE_RUN", sim.configure, run_id=first["run_id"])
@@ -96,6 +100,7 @@ def runs(folder):
     sim.configure(parameters={"pcg_levels": 0})
     refused("STALE_RUN", sim.parameters, "run")
     chosen = sim.prepare(preset="fitting_v1", parameters={"linear_iters": 9})
+    assert chosen["parameters"]["pd_iters"] == 2 and chosen["parameters"]["linear_iters"] == 9
     token = chosen["run_id"]
     api.data.simulation.advance(token, substeps=2, defer=True)
     refused("UNSYNCED_RESULTS", sim.configure, run_id=token)

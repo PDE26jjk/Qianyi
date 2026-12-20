@@ -75,7 +75,7 @@ PLANAR_MODELS = _enum((0, "Spring-mass"), (1, "FEM_BW"))
 LINEAR_SOLVERS = _enum((0, "PCG"), (1, "Block Jacobi"))
 
 
-# These versioned values also supply the RNA defaults for unset properties.
+# Keep the versioned overlay stable when the scene defaults change.
 FITTING_V1 = MappingProxyType(dict(
     step_h=0.0045, linear_solver_type=0, pd_iters=2, pd_first_linear_iters=20,
     linear_iters=6, pcg_levels=1, pcg_spacing=6, pcg_min_iters=8, pcg_weight=1.,
@@ -106,21 +106,21 @@ def _wind_object(self, obj):
 PARAMETERS = (
     ParameterSpec("step_h", "Substep (s)", FLOAT, FITTING_V1["step_h"], 1e-5, 0.05, "Time",
                   "Substep size the simulation manager feeds the engine"),
-    ParameterSpec("smooth_times", "Smoothing passes", INT, 5, 0, 100, "Time",
+    ParameterSpec("smooth_times", "Smoothing passes", INT, 3, 0, 100, "Time",
                   "Frame-end Laplacian smoothing passes (anti blow-up)"),
 
-    ParameterSpec("pd_iters", "Outer iterations", INT, FITTING_V1["pd_iters"], 1, 100, "Solver"),
+    ParameterSpec("pd_iters", "Outer iterations", INT, 5, 1, 100, "Solver"),
     ParameterSpec("pd_first_linear_iters", "First PCG iterations", INT,
                   FITTING_V1["pd_first_linear_iters"], 0, 256, "Solver",
                   "Zero uses the regular linear budget for the first solve"),
-    ParameterSpec("linear_iters", "Linear iterations", INT, FITTING_V1["linear_iters"], 1, 50, "Solver"),
-    ParameterSpec("pd_hessian_every", "Assemble every N", INT, 1, 1, 10, "Solver",
+    ParameterSpec("linear_iters", "Linear iterations", INT, 5, 1, 50, "Solver"),
+    ParameterSpec("pd_hessian_every", "Assemble every N", INT, 2, 1, 10, "Solver",
                   "Chord / modified Newton: reuse the assembled Hessian for N-1 iterations; 2 is a faster experimental setting"),
     ParameterSpec("linear_solver_type", "Linear solver", ENUM, FITTING_V1["linear_solver_type"], group="Solver",
                   description="Block Jacobi diverges on non-diagonally-dominant meshes",
                   items=LINEAR_SOLVERS),
     ParameterSpec("mask_stiff", "Mask stiffness", FLOAT, 2e3, 0.0, 1e6, "Solver"),
-    ParameterSpec("max_vel", "Max velocity (m/s)", FLOAT, 10.0, 0.0, 1e4, "Solver"),
+    ParameterSpec("max_vel", "Max velocity (m/s)", FLOAT, 1.0, 0.0, 1e4, "Solver"),
     ParameterSpec("gravity", "Gravity (m/s^2)", FLOAT, -9.8, -1e3, 1e3, "Solver"),
     ParameterSpec("average_mass_by_cloth", "Average mass", BOOL, False, group="Solver",
                   description="Share the total cloth mass over all cloth vertices"),
@@ -137,11 +137,11 @@ PARAMETERS = (
     ParameterSpec("friction_radial_blend", "Radial friction blend", FLOAT,
                   FITTING_V1["friction_radial_blend"], 0, .5, "PDNewton"),
     ParameterSpec("warm_start", "Warm start mode", INT, FITTING_V1["warm_start"], 0, 3, "PDNewton"),
-    ParameterSpec("pd_drag_follow", "Drag follow", FLOAT, .7, 0, 1, "PDNewton"),
+    ParameterSpec("pd_drag_follow", "Drag follow", FLOAT, .1, 0, 1, "PDNewton"),
 
     ParameterSpec("velocity_damping", "Velocity damping (1/s)", FLOAT, 0.5, 0.0, 100.0, "Damping",
                   "End-of-step velocity floor"),
-    ParameterSpec("creep_damping", "Creep damping (1/s)", FLOAT, 0.0, 0.0, 1000.0, "Damping",
+    ParameterSpec("creep_damping", "Creep damping (1/s)", FLOAT, 50.0, 0.0, 1000.0, "Damping",
                   "Extra decay below the creep speed; 0 disables it"),
     ParameterSpec("creep_speed", "Creep speed (m/s)", FLOAT, 0.03, 0.0, 10.0, "Damping"),
 
@@ -156,18 +156,18 @@ PARAMETERS = (
     ParameterSpec("strain_stiffen_rate", "Stiffening rate", FLOAT, 2.0, 0.0, 100.0, "Membrane"),
 
     ParameterSpec("query_radius", "Contact query radius (m)", FLOAT, 1e-3, 0.0, 1.0, "Contact"),
-    ParameterSpec("vf_force_k", "Vertex-face stiffness", FLOAT, 0.1, 0.0, 1e6, "Contact"),
-    ParameterSpec("ee_force_k", "Edge-edge stiffness", FLOAT, 0.1, 0.0, 1e6, "Contact"),
-    ParameterSpec("ef_force_k", "Edge-face stiffness", FLOAT, 50.5, 0.0, 1e6, "Contact"),
+    ParameterSpec("vf_force_k", "Vertex-face stiffness", FLOAT, 0.42, 0.0, 1e6, "Contact"),
+    ParameterSpec("ee_force_k", "Edge-edge stiffness", FLOAT, 0.23, 0.0, 1e6, "Contact"),
+    ParameterSpec("ef_force_k", "Edge-face stiffness", FLOAT, 1.0, 0.0, 1e6, "Contact"),
     ParameterSpec("vf_ground_k", "Ground stiffness", FLOAT, 4.0, 0.0, 1e6, "Contact"),
-    ParameterSpec("vf_force_type", "Vertex-face force type", ENUM, 1, group="Contact",
+    ParameterSpec("vf_force_type", "Vertex-face force type", ENUM, 0, group="Contact",
                   items=FORCE_TYPES),
-    ParameterSpec("ee_force_type", "Edge-edge force type", ENUM, 1, group="Contact",
+    ParameterSpec("ee_force_type", "Edge-edge force type", ENUM, 0, group="Contact",
                   items=FORCE_TYPES),
     ParameterSpec("ground", "Ground on", BOOL, True, group="Contact"),
 
-    ParameterSpec("sewing_k", "Stitch stiffness", FLOAT, 4e4, 0.0, 1e9, "Sewing"),
-    ParameterSpec("sewing_snap_dist", "Snap distance (m)", FLOAT, 3e-3, 0.0, 10.0, "Sewing"),
+    ParameterSpec("sewing_k", "Stitch stiffness", FLOAT, 40010., 0.0, 1e9, "Sewing"),
+    ParameterSpec("sewing_snap_dist", "Snap distance (m)", FLOAT, 3e-2, 0.0, 10.0, "Sewing"),
     ParameterSpec("sewing_snap_max_dist", "Snap ceiling (m)", FLOAT, 1.0, 0.0, 100.0, "Sewing",
                   "Ceiling of the ramped snap gate; box-layout stitches start far apart"),
     ParameterSpec("sewing_forced_connect_frame", "Activation frame", INT, 10, 0, 100000, "Sewing",

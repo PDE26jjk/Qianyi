@@ -538,9 +538,12 @@ An unchanged numeric field reuses its prior submission and timestamp.
 includes the type, unit where applicable, bounds or choices, default, group
 and applicable solvers. Prepare again to use changed settings. Use
 `sim.presets()["fitting_v1"]["parameters"]` to inspect the fitting overlay.
-The default PDNewton step is 0.0045 seconds with two outer iterations.
-The first PCG solve gets 20 iterations and the second gets 6. A first budget
-of zero uses the regular linear budget on every iteration.
+Fresh scenes use a 0.0045 second PDNewton step and five outer iterations.
+The first PCG solve gets 20 iterations and the next four get 5 each.
+The tangent is assembled every other iteration. Drag follow defaults to 0.1
+and the velocity limit is 1 m/s. The explicit `fitting_v1` overlay retains
+two outer iterations with PCG budgets of 20 and 6. A first budget of zero
+uses the regular linear budget on every iteration.
 
 Unset scene fields inherit the current defaults individually. An old file
 that explicitly stored 7 outer iterations and 13 linear iterations now uses

@@ -61,6 +61,8 @@
 - [ ] 真正的刚体版片（而不是刚度倍率）。
 - [ ] Bond 粘合：两块版片直接粘成一体、不走缝线（热熔胶、无缝工艺）。
 - [ ] Skive 削薄：厚度沿边渐变（皮革、鞋面、厚料）。
+- [ ] Post-Alpha · [Fix / Attach · Pattern-space textures](../docs/pattern-space-textures.md)
+- [ ] Post-Alpha · [2D Steam · Warp / Weft](../docs/pattern-space-textures.md#steam-and-fabric-shrinkage)
 
 ### 2. 显示与视口
 
@@ -224,9 +226,6 @@
   [CAD_Sketcher](https://github.com/hlorus/CAD_Sketcher)。
 - 翻译方案参考
   [MMD_Tools](https://github.com/MMD-Blender/blender_mmd_tools)。
-- 引擎的三角剖分引用
-  [gDel2D](https://www.comp.nus.edu.sg/~tants/gdel3d.html)，宽阶段碰撞参考
-  [ppf-contact-solver](https://github.com/st-tech/ppf-contact-solver)。
 
 ## 许可
 

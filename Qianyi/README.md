@@ -100,6 +100,11 @@ name are specified in `openspec/changes/<name>/`.
   (hot-melt / seamless construction).
 - [ ] Skiving: thickness tapered along an edge (leather, footwear, heavy
   fabrics).
+- [ ] After the first Alpha, store painted Fix and Attach regions in
+  [pattern-space textures](../docs/pattern-space-textures.md) that survive
+  remeshing. Keep individual pins as point constraints.
+- [ ] Use the same texture system for a 2D steam brush with independent
+  warp and weft shrinkage or expansion.
 
 ### 2. Display and viewport
 
@@ -303,9 +308,6 @@ blender -b --factory-startup --python-exit-code 1 --python tools/check_sewing_pa
   [CAD_Sketcher](https://github.com/hlorus/CAD_Sketcher).
 - The translation setup follows
   [MMD_Tools](https://github.com/MMD-Blender/blender_mmd_tools).
-- The engine's triangle meshing uses
-  [gDel2D](https://www.comp.nus.edu.sg/~tants/gdel3d.html), and its broad phase
-  follows [ppf-contact-solver](https://github.com/st-tech/ppf-contact-solver).
 
 ## License
 

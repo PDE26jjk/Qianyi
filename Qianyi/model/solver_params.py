@@ -14,6 +14,7 @@ from bpy.props import (
     EnumProperty,
     FloatProperty,
     IntProperty,
+    PointerProperty,
     StringProperty,
 )
 from bpy.types import PropertyGroup
@@ -81,6 +82,25 @@ FITTING_V1 = MappingProxyType(dict(
     pd_step_regularization=18., friction_radial_blend=.20,
     pd_regularization_speed=.015, warm_start=2,
 ))
+
+WIND_FIELDS = (
+    ParameterSpec("wind_x", "X (m/s)", FLOAT, 0., -1000., 1000., "Wind"),
+    ParameterSpec("wind_y", "Y (m/s)", FLOAT, 0., -1000., 1000., "Wind"),
+    ParameterSpec("wind_z", "Z (m/s)", FLOAT, 0., -1000., 1000., "Wind"),
+    ParameterSpec("wind_gust", "Gust amplitude", FLOAT, 0., 0., 100., "Wind"),
+    ParameterSpec("wind_gust_frequency", "Gust frequency (Hz)", FLOAT, .5, 1e-6, 1000., "Wind"),
+    ParameterSpec("wind_turbulence", "Turbulence (m/s)", FLOAT, 0., 0., 1000., "Wind"),
+    ParameterSpec("wind_turbulence_scale", "Spatial frequency (1/m)", FLOAT, .5, 1e-6, 10000., "Wind"),
+    ParameterSpec("wind_turbulence_speed", "Advection multiplier", FLOAT, 1., 0., 100., "Wind"),
+    ParameterSpec("air_density", "Air density (kg/m³)", FLOAT, 1.225, 0., 100., "Wind"),
+    ParameterSpec("wind_drag_coefficient", "Drag coefficient", FLOAT, 1., 0., 100., "Wind"),
+    ParameterSpec("wind_lift_coefficient", "Lift coefficient", FLOAT, 0., 0., 100., "Wind"),
+)
+
+
+def _wind_object(self, obj):
+    return obj.field is not None and obj.field.type == 'WIND'
+
 
 # Order is the panel order; the group name becomes a collapsible sub-panel.
 PARAMETERS = (
@@ -154,6 +174,8 @@ PARAMETERS = (
                   "Frame after which the stitch projection activates"),
     ParameterSpec("seam_merge_velocity", "Momentum-consistent merge", BOOL, True, group="Sewing"),
 
+    *WIND_FIELDS,
+
     ParameterSpec("debug_e_id", "Debug edge id", INT, -7, -1000000, 1000000, "Debug",
                   "Engine debug readout target", developer=True),
     ParameterSpec("debug_v_id", "Debug vertex id", INT, -6, -1000000, 1000000, "Debug",
@@ -183,6 +205,14 @@ class CustomParameter(PropertyGroup):
 
 class SolverParams(PropertyGroup):
     """The solver name plus one typed property per engine parameter."""
+
+    wind_mode: EnumProperty(
+        name="Wind source", options=set(), default="OFF",
+        items=[("OFF", "Off", "Disable velocity and turbulence"),
+               ("MANUAL", "Manual", "World-space wind velocity in metres per second"),
+               ("BLENDER", "Blender Wind", "Use one evaluated Wind object for global airflow")])
+    wind_object: PointerProperty(name="Wind object", type=bpy.types.Object, poll=_wind_object)
+    wind_scale: FloatProperty(name="m/s per strength unit", default=1., min=0., max=1000., precision=4)
 
     solver_name: EnumProperty(
         name="Solver",
@@ -228,7 +258,9 @@ class SolverParams(PropertyGroup):
 
     def load_defaults(self):
         from .solver_settings import commit
-        commit(self, SOLVERS[0], {spec.name: spec.default for spec in PARAMETERS})
+        from .wind import Source
+        commit(self, SOLVERS[0], {spec.name: spec.default for spec in PARAMETERS},
+               wind=Source("OFF", None, 1., "default"))
 
     def load_values(self, values):
         """Validate and import a flat numeric JSON map, including developer keys."""

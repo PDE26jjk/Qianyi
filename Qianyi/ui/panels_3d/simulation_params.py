@@ -5,6 +5,7 @@ shows one collapsed line per group instead of a wall of sliders. Developer
 mode adds the engine debug group and the custom key/value list.
 """
 
+import math
 import re
 
 import bpy
@@ -41,18 +42,63 @@ class QY_PT_solver(VIEW_3D_PT_qmyi_base):
             layout.label(text=solver.last_applied, icon='CHECKMARK')
 
 
+def _draw_wind(layout, context, solver, specs):
+    from ...model.solver_settings import resolve, SettingError
+    from ...model.wind import WindError
+    if solver.solver_name != "PDNewton":
+        layout.label(text="Wind requires PDNewton", icon='INFO')
+        return
+    layout.prop(solver, "wind_mode", text="")
+    try:
+        block = resolve(solver)
+        mode = block.wind.mode
+        if block.wind.origin == "inferred" and mode == "MANUAL":
+            layout.label(text="Using saved wind values", icon='INFO')
+            layout.operator("qmyi.wind_disable", text="Disable saved wind")
+        if mode == "OFF":
+            return
+        if not solver.apply_on_start:
+            layout.label(text="External solver settings", icon='INFO')
+        if mode == "BLENDER":
+            layout.prop(solver, "wind_object")
+            layout.prop(solver, "wind_scale")
+            layout.label(text="Global wind only", icon='INFO')
+            layout.label(text="No falloff, shielding or field noise")
+        sample = block.sample()
+        x, y, z = sample.numbers[:3]
+        layout.label(text=f"{x:.2f}, {y:.2f}, {z:.2f} m/s", translate=False)
+        layout.label(text=f"|v|   {math.hypot(x, y, z):.2f} m/s", translate=False)
+    except (SettingError, WindError) as error:
+        layout.label(text=str(error), icon='ERROR')
+        return
+    for spec in specs:  # Draw promoted custom fields through their existing records.
+        if spec.name in ("wind_x", "wind_y", "wind_z") and mode != "MANUAL":
+            continue
+        if spec.name in ("wind_gust", "air_density"):
+            layout.separator()
+            layout.label(text="Variation" if spec.name == "wind_gust" else "Air properties")
+        _control(layout, solver, spec)
+
+
+def _control(layout, solver, spec):
+    legacy = next((entry for entry in solver.custom if entry.key.strip() == spec.name), None)
+    if legacy and not solver.is_property_set(spec.name):
+        layout.prop(legacy, "value", text=spec.label)
+    else:
+        layout.prop(solver, spec.name)
+
+
 def _make_group_panel(group, specs, index):
     """One collapsible sub-panel per parameter group."""
 
     def draw(self, context):
         solver = context.scene.qmyi.solver
+        if group == "Wind":
+            _draw_wind(self.layout, context, solver, specs)
+            return
         column = self.layout.column(align=True)
         for spec in specs:  # One widget per RNA property.
-            legacy = next((entry for entry in solver.custom if entry.key.strip() == spec.name), None)
-            if legacy and not solver.is_property_set(spec.name):
-                column.prop(legacy, "value", text=spec.label)
-            else:
-                column.prop(solver, spec.name)
+            _control(column, solver, spec)
 
     def poll(cls, context):
         if not developer_only:
@@ -174,6 +220,16 @@ class ApplySolverParametersOperator(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class DisableSavedWindOperator(bpy.types.Operator):
+    bl_idname = "qmyi.wind_disable"
+    bl_label = "Disable saved wind"
+    bl_options = {'UNDO'}
+
+    def execute(self, context):
+        context.scene.qmyi.solver.wind_mode = 'OFF'
+        return {'FINISHED'}
+
+
 class FittingPresetOperator(bpy.types.Operator):
     bl_idname = "qmyi.solver_fitting"
     bl_label = "Apply Fitting Preset"
@@ -253,6 +309,7 @@ classes = (
     QY_PT_capture,
     QY_UL_custom_parameter,
     ApplySolverParametersOperator,
+    DisableSavedWindOperator,
     FittingPresetOperator,
     LoadSolverDefaultsOperator,
     ImportSolverParametersOperator,

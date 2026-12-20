@@ -2978,6 +2978,131 @@ translations_tuple = (
         (("Qianyi/ui/panels/patterns.py",), ()),
         ("zh_HANS", "全部重建", (False, ())),
     ),
+    (
+        ("*", "Wind"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "风力", (False, ())),
+    ),
+    (
+        ("*", "Wind source"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "风源", (False, ())),
+    ),
+    (
+        ("*", "Manual"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "手动", (False, ())),
+    ),
+    (
+        ("*", "Blender Wind"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "Blender 风场", (False, ())),
+    ),
+    (
+        ("*", "Wind object"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "风场对象", (False, ())),
+    ),
+    (
+        ("*", "m/s per strength unit"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "单位强度风速 (m/s)", (False, ())),
+    ),
+    (
+        ("*", "Gust amplitude"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "阵风幅度", (False, ())),
+    ),
+    (
+        ("*", "Gust frequency (Hz)"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "阵风频率 (Hz)", (False, ())),
+    ),
+    (
+        ("*", "Turbulence (m/s)"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "湍流强度 (m/s)", (False, ())),
+    ),
+    (
+        ("*", "Spatial frequency (1/m)"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "湍流空间频率 (1/m)", (False, ())),
+    ),
+    (
+        ("*", "Advection multiplier"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "湍流平移倍率", (False, ())),
+    ),
+    (
+        ("*", "Air density (kg/m³)"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "空气密度 (kg/m³)", (False, ())),
+    ),
+    (
+        ("*", "Drag coefficient"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "阻力系数", (False, ())),
+    ),
+    (
+        ("*", "Lift coefficient"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "升力系数", (False, ())),
+    ),
+    (
+        ("*", "Wind requires PDNewton"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "风力需要 PDNewton", (False, ())),
+    ),
+    (
+        ("*", "Using saved wind values"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "沿用已保存的风速", (False, ())),
+    ),
+    (
+        ("*", "Global wind only"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "仅全局风场", (False, ())),
+    ),
+    (
+        ("*", "No falloff, shielding or field noise"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "不含衰减、遮挡和原生噪声", (False, ())),
+    ),
+    (
+        ("*", "Variation"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "阵风与湍流", (False, ())),
+    ),
+    (
+        ("*", "Air properties"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "空气属性", (False, ())),
+    ),
+    (
+        ("*", "Select a Wind object in the current scene"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "请选择当前场景中的风场对象", (False, ())),
+    ),
+    (
+        ("*", "World-space wind velocity in metres per second"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "世界坐标风速，单位为米每秒", (False, ())),
+    ),
+    (
+        ("*", "Disable velocity and turbulence"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "关闭风速和湍流", (False, ())),
+    ),
+    (
+        ("*", "Use one evaluated Wind object for global airflow"),
+        (("Qianyi/model/solver_params.py",), ()),
+        ("zh_HANS", "用一个风场对象控制全局气流", (False, ())),
+    ),
+    (
+        ("Operator", "Disable saved wind"),
+        (("Qianyi/ui/panels_3d/simulation_params.py",), ()),
+        ("zh_HANS", "关闭旧工程风力", (False, ())),
+    ),
 )
 
 translations_dict = {}

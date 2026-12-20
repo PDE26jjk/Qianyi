@@ -444,8 +444,8 @@ generator into the project with `generators.create()`.
 | `qyapi.sim.parameter_schema()` | none | managed field descriptors keyed by name |
 | `qyapi.sim.presets()` | none | versioned solver presets with expanded parameters |
 | `qyapi.sim.parameters(source="scene")` | `scene` or `run` | resolved settings, origins and configuration identifier |
-| `qyapi.sim.prepare(solver=None, parameters=None, step_h=None, *, preset=None)` | solver, managed overrides, seconds, optional preset | managed settings, run ID, participants, geometry counts and scene differences |
-| `qyapi.sim.configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=None)` | edit fields or supply the current run ID alone | stored settings, changes and undo status |
+| `qyapi.sim.prepare(solver=None, parameters=None, step_h=None, *, preset=None, wind=None)` | solver, managed overrides, seconds, optional preset and wind | managed settings, run ID, participants, geometry counts and scene differences |
+| `qyapi.sim.configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=None, wind=None)` | edit fields or supply the current run ID alone | stored settings, changes and undo status |
 | `qyapi.sim.step(frames=1, dt=None)` | engine substeps (int >= 1), seconds per substep | metrics for the call |
 | `qyapi.sim.start()` | - | status after the timer-driven run starts |
 | `qyapi.sim.stop()` | - | status after it stops |
@@ -456,6 +456,81 @@ The intended sequence is `prepare()` once, then `step()` as often as needed,
 then `read()`. `prepare()` owns the order the engine needs: refresh identities,
 test every outline, apply the solver parameters, build the payload (regenerating
 a mesh whose granularity changed) and hand it to the engine. It is repeatable.
+
+### Wind
+
+Open **3D View → Qianyi → Solver → Wind**. Use PDNewton. Off submits zero
+world velocity and zero turbulence while keeping the authored values for
+later. Pressure is independent. A file without an explicit wind mode can
+inherit nonzero legacy velocity or turbulence as Manual. Use **Disable saved
+wind** to turn this off explicitly. With automatic application disabled,
+standalone UI runs remain under external control.
+
+Manual uses a world XYZ vector in m/s. This example starts an experiment
+on an existing garment, changes direction without losing the binding and
+disables wind before the next update.
+
+```python
+run = qyapi.sim.prepare(wind={"mode": "MANUAL", "velocity": [1.1, .15, .09],
+                             "wind_gust": .37, "wind_gust_frequency": .77,
+                             "wind_turbulence": .35, "wind_turbulence_scale": 4})
+token = run["run_id"]
+qyapi.sim.step(14)
+qyapi.data.simulation.set_wind(token, velocity=[-2.5, .61, .09])
+qyapi.sim.step(14)
+print(qyapi.sim.wind("run")["last_submitted"])
+qyapi.data.simulation.set_wind(token, mode="OFF")
+qyapi.sim.step()
+```
+
+Blender Wind takes one explicitly chosen Wind object. Its evaluated local +Z
+axis is normalized in world space and multiplied by signed strength and
+`scale` (m/s per strength unit, default 1). This is a user-defined mapping.
+The vector applies globally. Translation, spatial falloff, shielding and
+native field noise are ignored. Use the solver's gust and turbulence instead.
+A missing controller or singular direction stops the affected run.
+
+```python
+import bpy
+from math import radians
+
+bpy.ops.object.effector_add(type="WIND")
+fan = bpy.context.object
+fan.field.strength = 3
+fan.rotation_euler[1] = 0
+fan.keyframe_insert(data_path="rotation_euler", frame=1)
+fan.rotation_euler[1] = radians(90)
+fan.keyframe_insert(data_path="rotation_euler", frame=25)
+bpy.context.scene.frame_set(1)
+qyapi.sim.configure(wind={"object": fan.name, "scale": 2})
+print(qyapi.sim.wind()["resolved"]["velocity"])  # [0, 0, 6] m/s
+```
+
+Start animation simulation from frame 1 and play sequentially. The controller
+turns toward world +X. Animation holds one sample for each timeline frame.
+Free simulation reads the source on the main thread and consumes the latest
+numeric update at a solver boundary. Scripted stepping samples once per
+`step` or `advance` call. Set the desired timeline frame before calling it.
+An unchanged numeric field reuses its prior submission and timestamp.
+
+- `sim.wind(source="scene")` reports authored source values, the currently
+  resolved vector and the last submission for the active binding if available.
+  Use `source="run"` for a temporary run. These are frontend observations.
+- `sim.configure(wind=...)` edits the scene. `sim.prepare(wind=...)` creates
+  a temporary trial. To keep a synchronized trial use
+  `sim.configure(run_id=token)` and save the Blender file separately.
+  The object link survives renames. A scene capture records one resolved
+  sample, independent of subsequent animation.
+- `data.simulation.set_wind(run_id, wind=None, **fields)` takes a dictionary
+  or keyword fields. Omitted channels retain their values. A vector selects
+  Manual. An object name selects Blender Wind. Do not combine the two.
+  A wind-only update keeps the binding and the current cloth pose.
+- Inspect `sim.parameter_schema()` for the eleven Wind scalars, their
+  units and limits. Use the managed fields rather than copying a panel's
+  internal dictionary, which can contain developer-only keys.
+- Requires a two-sided wind build for correct negative normal flow. Older
+  engines can push back-facing cloth in the wrong direction. Run
+  `tools/probe_wind.py` in a fresh background Blender process to check it.
 
 ### Choosing and saving solver settings
 
@@ -504,8 +579,8 @@ with the saved one. Pose and garment JSON exports do not store solver history.
 The run query identifies what the frontend submitted. It includes the
 solver, managed `parameters`, per-key `sources`, a configuration identifier,
 `run_id` and current differences from the scene. Scene queries include
-`stored` keys. A configuration identifier covers the solver and normalized
-managed values only. It excludes the engine build, unverified developer
+`stored` keys. A configuration identifier covers the solver, normalized managed values and authored wind source.
+It does not identify an animated field sample. It excludes the engine build, unverified developer
 keys and geometry. Verify the loaded engine independently. Older builds
 can silently ignore keys. `unverified_keys` includes custom names observed
 in this process. External engine writes are invisible. Restart Blender to

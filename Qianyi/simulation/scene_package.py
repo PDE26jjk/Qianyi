@@ -19,6 +19,7 @@ Layout of a package directory
       them on the way in, so the package must not pre-convert.
     - ``solver`` / ``parameters``: the solver the scene was configured with and
       its parameter block, or null / empty.
+    - ``wind`` (PDNewton): source, frame, subframe, scale and sampled world velocity in m/s.
     - ``objects``: one entry per simulated object, in the order the engine
       addresses them (cloth first, then obstacles). Per object: name, type,
       counts, ``world_matrix`` (row-major, 16 floats), ``collision_layer``,

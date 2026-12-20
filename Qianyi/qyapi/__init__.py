@@ -238,9 +238,9 @@ _ENTRY_POINTS = (
      "no arguments"),
     ("sim.status()", "mode, prepared flag, engine binding, substeps, solver and last error",
      "no arguments"),
-    ("sim.prepare(solver=None, parameters=None, step_h=None, *, preset=None)",
+    ("sim.prepare(solver=None, parameters=None, step_h=None, *, preset=None, wind=None)",
      "validate the outlines, apply solver parameters, build the payload and bind the engine",
-     "solver: name (str), parameters: managed overrides, step_h: seconds, preset: optional name"),
+     "solver: name (str), parameters: managed overrides, step_h: seconds, preset: optional name, wind: optional source dictionary"),
     ("sim.step(frames=1, dt=None)", "advance the engine synchronously and return metrics",
      "frames: engine substeps (int >= 1), dt: seconds per substep (float)"),
     ("sim.start()", "start the timer-driven run a human watches",
@@ -456,6 +456,13 @@ Positive fold_angle_rad folds toward the material front. Shortening is a fractio
 below 1. Zero clears a field. Read data.mesh fields angles and compress explicitly
 for signed solver arrays. Apply again with sim.prepare after editing. FEM_BW
 averages the three edge changes for a triangle. Use GN or AOGS for folding.
+""",
+    "wind": """PDNewton supports OFF, MANUAL and BLENDER. Use sim.configure(wind=...)
+to edit the scene, sim.prepare(wind=...) for a trial or data.simulation.set_wind(run_id,
+velocity=[1, 0, 0]) for the next update. Manual velocity is world XYZ in m/s.
+Use {"mode":"BLENDER","object":"Wind","scale":1} to bind one evaluated local +Z axis.
+The field is global. Blender falloff, shielding and field noise are ignored.
+sim.wind("run") distinguishes authored inputs, resolved velocity and last submission.
 """,
     "solver": """sim.parameter_schema() lists managed names, units and ranges.
 sim.presets() expands fitting_v1. Unset properties inherit frontend defaults.

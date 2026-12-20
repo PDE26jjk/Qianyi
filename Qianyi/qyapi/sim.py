@@ -55,6 +55,7 @@ class _Session:
         self.targets = {}
         self.binding = None
         self.settings = None
+        self.last_wind = None
 
 
 _session = _Session()
@@ -142,6 +143,63 @@ def presets():
     return settings.presets()
 
 
+def wind(source="scene"):
+    """Report authored wind and the last submitted sample. Use source='run' for a bound run."""
+    if not isinstance(source, str) or source not in ("scene", "run"):
+        raise QyapiError("Choose scene or run", entity="source")
+    manager = simulation_manager
+    live = manager.running
+    if source == "run":
+        if live:
+            block = manager.live_settings
+            if block is None:
+                raise QyapiError("Live settings are externally controlled", code="EXTERNAL_SETTINGS")
+        else:
+            _check_run(_session.run_id)
+            block = _session.settings
+    else:
+        block = _resolve()
+    if block.wind is None:
+        raise QyapiError("Wind requires PDNewton", code="UNSUPPORTED_FEATURE")
+    step = (manager.run_count if live else _session.substeps) if source == "run" else 0
+    sample = _sample_wind(block, step)
+    last = manager.last_wind if live else (_session.last_wind if _session.prepared else None)
+    return dict(source=source, authored=block.wind.report(block.values), resolved=sample.report(),
+                last_submitted=last.report() if last else None,
+                run_id=manager.live_id if live else (_session.run_id if _session.prepared else None),
+                external_settings=bool(live and manager.live_settings is None))
+
+
+def _sample_wind(block, step=0):
+    try:
+        return block.sample(step=step)
+    except (settings.airflow.WindError, ReferenceError) as exc:
+        raise QyapiError(str(exc), code="WIND_SOURCE", entity="wind.object",
+                         hint="Choose a Wind object or switch to OFF.") from exc
+
+
+def _update_wind(engine):
+    """Sample once per explicit advance. Invalid input cannot advance the old field."""
+    block = _session.settings
+    if block.wind is None:
+        return
+    try:
+        current = _sample_wind(block, _session.substeps + 1)
+        last = _session.last_wind
+        if last is None or current.numbers != last.numbers:
+            engine.set_parameters(current.numeric())
+            _session.last_wind = current
+    except Exception as exc:
+        _session.last_error = str(exc)
+        # Keep deferred results available for explicit synchronization or discard.
+        if not _session.unsynced:
+            _session.mode = MODE_FAILED
+            _session.prepared = False
+        if isinstance(exc, QyapiError):
+            raise
+        raise QyapiError(str(exc), code="SOLVER_FAILED") from exc
+
+
 def _resolve(**options):
     panel = _solver_panel()
     if panel is None:
@@ -158,6 +216,12 @@ def _diff(before, after):
         a, b = before.values.get(key), after.values.get(key)
         if a != b:
             changes[key] = {"scene": a, "run": b}
+    if before.wind and after.wind:
+        original, current = before.wind.report(before.values), after.wind.report(after.values)
+        for key in ("mode", "object", "scale"):  # A channel can change without a numeric edit.
+            a, b = original[key], current[key]
+            if a != b:
+                changes["wind." + key] = {"scene": a, "run": b}
     if before.solver != after.solver:
         changes["solver"] = {"scene": before.solver, "run": after.solver}
     return changes
@@ -200,10 +264,10 @@ def _before_panel_application():
     _discard_payload(keep_colors=True)
 
 
-def configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=None):
+def configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=None, wind=None):
     """Write a validated scene edit or persist one synchronized run. Does not save the file."""
     _require_idle()
-    options = (solver, parameters, step_h, preset)
+    options = (solver, parameters, step_h, preset, wind)
     panel = _solver_panel()
     if run_id is not None:
         if any(v is not None for v in options):
@@ -211,22 +275,26 @@ def configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=
         _check_run(run_id)
         block = _session.settings
         solver, fields = block.solver, block.values
+        binding = block.wind
     else:
-        if (solver is None and preset is None and step_h is None
+        if (solver is None and preset is None and step_h is None and wind is None
                 and (parameters is None or isinstance(parameters, dict) and not parameters)):
             raise QyapiError("Provide a solver, a preset, parameters, a step limit or a run_id")
         block = _resolve(solver=solver, parameters=parameters, step_h=step_h,
-                         preset=preset, editing=True)
+                         preset=preset, wind=wind, editing=True)
+        binding = block.wind if block.wind and block.wind.origin == "caller" else None
         fields = {k: v for k, v in block.values.items() if block.origins[k] in ("caller", "preset")}
         if preset is not None:
             solver = block.solver
+    if binding is not None:
+        _sample_wind(block)
     try:
         before = settings.resolve(panel)
     except settings.SettingError:
         # An explicit edit can resolve an old duplicate entry.
         before = None
     try:
-        stored = settings.commit(panel, solver, fields)
+        stored = settings.commit(panel, solver, fields, wind=binding)
     except Exception as exc:
         raise QyapiError(str(exc), code="WRITE_FAILED", entity=getattr(exc, "field", None)) from exc
     if _session.prepared and stored.identifier != _session.settings.identifier:
@@ -236,12 +304,14 @@ def configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=
                          if before is None or before.values.get(k) != stored.values[k]}
     if solver is not None and (before is None or before.solver != stored.solver):
         result["changed"]["solver"] = stored.solver
+    if binding is not None and (before is None or before.wind != stored.wind):
+        result["changed"]["wind"] = stored.wind.report(stored.values)
     result["undo_step"] = bool(_end_write("configure solver settings"))
     return result
 
 
 def _source(block):
-    if "caller" in block.origins.values():
+    if "caller" in block.origins.values() or (block.wind and block.wind.origin == "caller"):
         return "caller"
     return "preset" if block.preset else "scene"
 
@@ -284,7 +354,7 @@ def status():
     }
 
 
-def prepare(solver=None, parameters=None, step_h=None, *, preset=None):
+def prepare(solver=None, parameters=None, step_h=None, *, preset=None, wind=None):
     """Make the scene runnable and bind it to the engine.
 
     Walks the order the engine needs: refresh the identities, test every
@@ -307,7 +377,8 @@ def prepare(solver=None, parameters=None, step_h=None, *, preset=None):
     if invalid:
         _refuse_invalid(invalid, "simulation preparation")
 
-    block = _resolve(solver=solver, parameters=parameters, step_h=step_h, preset=preset)
+    block = _resolve(solver=solver, parameters=parameters, step_h=step_h, preset=preset, wind=wind)
+    sample = _sample_wind(block)
     scene = _resolve()
     import Qianyi_DP
     if block.solver not in Qianyi_DP.simulator.get_all_solver():
@@ -319,7 +390,7 @@ def prepare(solver=None, parameters=None, step_h=None, *, preset=None):
     _discard_payload(keep_colors=True)
     try:
         manager.setup_data(block)
-        manager.simulator = block.submit()
+        manager.simulator = block.submit(sample)
         manager.simulator.input_data({"mesh_list": manager.simulated_objects, "sewings": manager.sewings})
         summary = _payload_summary(manager, solver, values, solver_source, parameters_source, step_h)
         binding = _input_key()
@@ -336,6 +407,8 @@ def prepare(solver=None, parameters=None, step_h=None, *, preset=None):
     _session.run_id = uuid.uuid4().hex
     _session.binding = binding
     _session.settings = block
+    _session.last_wind = sample
+    summary["wind_sample"] = sample.report() if sample else None
     summary.update(block.report(), run_id=_session.run_id, scene_differences=_diff(scene, block),
                    apply_on_start=bool(_solver_panel().apply_on_start))
     _session.step_h = step_h
@@ -449,6 +522,7 @@ def step(frames=1, dt=None):
         raise QyapiError(f"dt must be positive, got {step_h}")
 
     engine = _bound_engine()
+    _update_wind(engine)
     _session.mode = MODE_STEPPING
     start = time.perf_counter()
     try:

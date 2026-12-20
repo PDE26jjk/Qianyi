@@ -1,16 +1,17 @@
 """Resolution and persistence of frontend-owned solver fields."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
 from numbers import Real
 import struct
 
+from . import wind as airflow
 from .solver_params import BOOL, ENUM, FLOAT, INT, PARAMETERS, SOLVERS, FITTING_V1
 
 _SPECS = {s.name: s for s in PARAMETERS}
-_PD_ONLY = {s.name for s in PARAMETERS if s.group == "PDNewton"} | {
+_PD_ONLY = {s.name for s in PARAMETERS if s.group in ("PDNewton", "Wind")} | {
     "pd_iters", "pd_hessian_every", "linear_iters", "pd_first_linear_iters",
     "linear_solver_type", "creep_speed", "creep_damping", "seam_merge_velocity",
 }
@@ -19,6 +20,10 @@ _UNITS = {
     "velocity_damping": "1/s", "creep_damping": "1/s", "pd_regularization_speed": "m/s",
     "base_spring_stiffness": "N/m", "query_radius": "m", "sewing_snap_dist": "m",
     "sewing_snap_max_dist": "m",
+    "wind_x": "m/s", "wind_y": "m/s", "wind_z": "m/s", "wind_gust": "ratio",
+    "wind_gust_frequency": "Hz", "wind_turbulence": "m/s", "wind_turbulence_scale": "1/m",
+    "wind_turbulence_speed": "ratio", "air_density": "kg/m^3", "wind_drag_coefficient": "ratio",
+    "wind_lift_coefficient": "ratio",
 }
 # QYDP retains custom keys across file loads. Track known submissions conservatively.
 _unverified = set()
@@ -38,7 +43,7 @@ def schema():
             continue
         fields[s.name] = dict(
             type=s.kind, label=s.label, group=s.group, description=s.description,
-            default=s.default, unit=_UNITS.get(s.name), requires_prepare=True,
+            default=s.default, unit=_UNITS.get(s.name), requires_prepare=s.name not in airflow.KEYS,
             minimum=s.minimum if s.kind in (INT, FLOAT) else None,
             maximum=s.maximum if s.kind in (INT, FLOAT) else None,
             choices=[dict(value=int(i), label=name) for i, name, _ in s.items] if s.items else None,
@@ -98,27 +103,40 @@ class Settings:
     custom: dict
     preset: str | None
 
-    def numeric(self):
-        return {k: float(v) for k, v in (self.values | self.debug | self.custom).items()}
+    wind: airflow.Source | None = None
+
+    def sample(self, **options):
+        import bpy
+        return self.wind.sample(self.values, bpy.context.scene, **options) if self.wind else None
+
+    def numeric(self, sample=None):
+        fields = self.values | self.debug | self.custom
+        if self.wind:
+            fields.update((sample or self.sample()).numeric())
+        return {k: float(v) for k, v in fields.items()}
 
     @property
     def identifier(self):
-        data = json.dumps([self.solver, self.values], sort_keys=True, allow_nan=False)
+        source = None if not self.wind else [self.wind.mode, self.wind.name() if self.wind.mode == "BLENDER"
+                                           else None, self.wind.scale]
+        data = json.dumps([self.solver, self.values, source], sort_keys=True, allow_nan=False)
         return hashlib.blake2b(data.encode(), digest_size=16).hexdigest()
 
     def report(self):
         return dict(solver=self.solver, solver_source=self.solver_source,
                     parameters=self.values.copy(), sources=self.origins.copy(),
+                    wind=self.wind.report(self.values) if self.wind else None,
                     preset=self.preset, configuration_id=self.identifier,
                     unverified_keys=sorted(_unverified.union(self.custom)),
                     scope="frontend", engine_readback=False)
 
-    def submit(self):
+    def submit(self, sample=None):
         import Qianyi_DP
+        numeric = self.numeric(sample)
         engine = Qianyi_DP.simulator
         engine.set_solver(self.solver)
         _unverified.update(self.custom)
-        engine.set_parameters(self.numeric())
+        engine.set_parameters(numeric)
         return engine
 
 
@@ -135,7 +153,7 @@ def _custom(panel, skip):
     return result
 
 
-def resolve(panel, solver=None, parameters=None, step_h=None, preset=None, *, editing=False):
+def resolve(panel, solver=None, parameters=None, step_h=None, preset=None, *, wind=None, editing=False):
     """Resolve the full block without mutation. An explicit edit can repair a conflict."""
     if preset is not None and (not isinstance(preset, str) or preset != "fitting_v1"):
         raise SettingError("preset", f"unknown preset {preset!r}")
@@ -149,6 +167,12 @@ def resolve(panel, solver=None, parameters=None, step_h=None, preset=None, *, ed
     if parameters is not None and not isinstance(parameters, dict):
         raise SettingError("parameters", "expected a dictionary")
     overrides = {k: _validated(k, v) for k, v in (parameters or {}).items()}
+    if wind is not None and solver != "PDNewton":
+        raise SettingError("wind", "wind requires PDNewton")
+    source_edits, wind_fields = airflow.parse(wind, overrides)
+    if wind is not None and not wind:
+        raise SettingError("wind", "supply a wind edit")
+    overrides.update(wind_fields)
     if step_h is not None:
         step_h = _validated("step_h", step_h)
         if "step_h" in overrides and overrides["step_h"] != step_h:
@@ -185,7 +209,12 @@ def resolve(panel, solver=None, parameters=None, step_h=None, preset=None, *, ed
             current, origin = overrides[key], "caller"
         values[key] = _validated(key, current)
         origins[key] = origin
-    return Settings(solver, source, values, origins, debug, custom, preset)
+    binding = None
+    if solver == "PDNewton":
+        binding = airflow.from_panel(panel, values)
+        if source_edits or overrides.keys() & set(airflow.KEYS):
+            binding = replace(binding, **source_edits, origin="caller")
+    return Settings(solver, source, values, origins, debug, custom, preset, binding)
 
 
 def unique_fields(pairs):
@@ -206,12 +235,15 @@ def import_values(panel, values):
     return len(checked) - len(unknown), len(unknown)
 
 
-def commit(panel, solver, fields):
+def commit(panel, solver, fields, *, wind=None):
     """Write explicit fields only. Restore storage presence on failed readback."""
     typed = {k: v for k, v in fields.items() if k in _SPECS}
     original = {k: (panel.is_property_set(k), getattr(panel, k)) for k in typed}
     if solver is not None:
         original["solver_name"] = (panel.is_property_set("solver_name"), panel.solver_name)
+    if wind is not None:
+        for name in ("wind_mode", "wind_scale", "wind_object"):  # Preserve unset and linked state.
+            original[name] = (panel.is_property_set(name), getattr(panel, name))
     previous = [(e.key, e.value) for e in panel.custom]
     index = panel.custom_index
     try:
@@ -222,6 +254,10 @@ def commit(panel, solver, fields):
             panel.custom_index = min(index, max(0, len(panel.custom) - 1))
         if solver is not None:
             panel.solver_name = solver
+        if wind is not None:
+            panel.wind_mode = wind.mode
+            panel.wind_scale = wind.scale
+            panel.wind_object = wind.obj
         for key, value in fields.items():  # Each RNA field requires a separate assignment.
             if key not in typed:
                 panel.add_custom(key, value)

@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import uuid
+from dataclasses import replace
 from collections import deque
 
 import bpy
@@ -238,6 +239,7 @@ class SimulationManager:
         self.running = False
         self.live_settings = None
         self.live_id = None
+        self._clear_wind()
         self.run_count = 0
         # Blender identifies a timer by the callable's identity.
         self._apply_timer = self._apply_blender_data
@@ -272,6 +274,60 @@ class SimulationManager:
         self.need_to_set_data = False
         task_mgr.add_scheduled_task(self.simulation_task_name, 0.001, self._run)
 
+    def _clear_wind(self):
+        self.last_wind = None
+        self.pending_wind = None
+        self.follow_scene_wind = False
+        self.wind_scene_id = None
+
+    def _sample_live_wind(self, scene, *, animated=False, depsgraph=None):
+        """Read Blender on the main thread. Publish only immutable sample data."""
+        block = self.live_settings
+        if block is None or block.wind is None:
+            return True
+        from ..model.wind import KEYS
+        from ..model.solver_settings import resolve
+        try:
+            if scene is None or scene.session_uid != self.wind_scene_id:
+                raise ValueError("Scene changed. Restart simulation.")
+            if self.follow_scene_wind:
+                panel = scene.qmyi.solver
+                if (block.wind.mode == "OFF" and panel.wind_mode == "OFF" and not animated
+                        and (panel.is_property_set("wind_mode") or not panel.custom)):
+                    return True
+                # Other live solver inputs stay frozen until a new binding.
+                current = resolve(panel, solver=block.solver)
+                values = {key: current.values[key] for key in KEYS}
+                if current.wind != block.wind or any(block.values[k] != v for k, v in values.items()):
+                    block = replace(block, wind=current.wind, values=block.values | values,
+                                    origins=block.origins | {k: current.origins[k] for k in KEYS})
+                    self.live_settings = block
+            sample = block.wind.sample(block.values, scene, step=self.run_count + 1, depsgraph=depsgraph)
+            if animated:
+                self._submit_wind(sample)
+            else:
+                with self.data_lock:
+                    self.pending_wind = sample
+            return True
+        except (ReferenceError, ValueError, RuntimeError) as error:
+            from ..qyapi import sim
+            owner = next((s for s in bpy.data.scenes if s.session_uid == self.wind_scene_id), None)
+            controls = owner.qmyi.simulation if owner is not None else None
+            sim.stop()
+            if controls is not None and controls.simulation_with_animation:
+                controls.simulation_with_animation = False
+            if controls is not None and controls.enable_free_simulation:
+                controls.enable_free_simulation = False
+            sim._session.last_error = f"Wind: {error}"
+            console.error(sim._session.last_error)
+            return False
+
+    def _submit_wind(self, sample):
+        """Called only on the thread which owns this solver update."""
+        if self.last_wind is None or self.last_wind.numbers != sample.numbers:
+            self.simulator.set_parameters(sample.numeric())
+            self.last_wind = replace(sample, step=self.run_count + 1)
+
     def _update_one_frame(self):
         for i, data in enumerate(self.simulated_objects):
             if data['obj'].matrix_world != self.world_matrixs[i]:
@@ -279,6 +335,7 @@ class SimulationManager:
                 self.simulator.update_world_matrix(i, self.world_matrixs[i])
 
         with self.data_lock:
+            sample, self.pending_wind = self.pending_wind, None
             if self.new_frame_data_available and self.pending_frame_vertices is not None:
                 for i, vertices in self.pending_frame_vertices.items():
                     self.simulator.update_local_vertices(i, vertices)
@@ -288,6 +345,8 @@ class SimulationManager:
         # self.simulator.update_once()
         # for i in range(2):
         try:
+            if sample is not None:
+                self._submit_wind(sample)
             self.simulator.update(self._step_h())
         except:
             self.running = False
@@ -428,6 +487,8 @@ class SimulationManager:
 
     def _apply_blender_data(self):
         update_time_step = 0.016
+        if self.running and not self._sample_live_wind(bpy.context.scene):
+            return None
         if not self.running or not self.new_cloth_data_available:
             return update_time_step * 0.25
         vertices_data = None
@@ -520,6 +581,7 @@ class SimulationManager:
         task_mgr.disable_scheduled_task(self.simulation_task_name).wait()
         self.live_settings = None
         self.live_id = None
+        self._clear_wind()
 
         if bpy.app.timers.is_registered(self._apply_timer):
             bpy.app.timers.unregister(self._apply_timer)
@@ -571,6 +633,8 @@ class SimulationManager:
             return
         if not self.running:
             return
+        if not self._sample_live_wind(scene, animated=True, depsgraph=depsgraph):
+            return
         update_times, update_time_step = animation_frame_timing(scene, self._step_h())
         vertices_data = self.recode_collision_vertices(depsgraph)
         start_time = time.time()
@@ -587,6 +651,7 @@ class SimulationManager:
                         vertices_lerp = self.pending_frame_vertices[i] * (1 - a) + vertices_lerp * a
                     self.simulator.update_local_vertices(i, vertices_lerp)
             self.simulator.update(update_time_step)
+            self.run_count += 1
         self.pending_frame_vertices = vertices_data
 
         sim_data_flat = self.simulator.get_simulation_data().reshape(-1)
@@ -629,26 +694,32 @@ class SimulationManager:
         block = prepared
         if block is None and panel.apply_on_start:
             block = resolve(panel)
+        sample = block.sample() if block is not None else None
         try:
             sim._before_panel_application()
         except QyapiError as exc:
             raise ValueError(str(exc)) from exc
         self.live_settings = None
         self.live_id = None
+        self._clear_wind()
         try:
             self.setup_data(block)
-            self.simulator = block.submit() if block is not None else Qianyi_DP.simulator
+            self.simulator = block.submit(sample) if block is not None else Qianyi_DP.simulator
             self.simulator.input_data({"mesh_list": self.simulated_objects, "sewings": self.sewings})
         except Exception as exc:
             sim._discard_payload(keep_colors=True)
             raise ValueError(f"Simulation startup failed: {exc}") from exc
         self.live_settings = block
         self.live_id = uuid.uuid4().hex
+        self.last_wind = sample
+        self.follow_scene_wind = prepared is None
+        self.wind_scene_id = bpy.context.scene.session_uid
 
     def stop_simulation_with_animation(self):
         self.running = False
         self.live_settings = None
         self.live_id = None
+        self._clear_wind()
         if self._frame_changed_post_animation in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.remove(self._frame_changed_post_animation)
 

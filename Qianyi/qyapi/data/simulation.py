@@ -74,6 +74,21 @@ def _motion(targets):
     return plans
 
 
+def set_wind(run_id, wind=None, **fields):
+    """Schedule wind for the next advance or step. Pass a dictionary or keyword fields."""
+    from ...model.wind import update
+    sim._check_run(run_id)
+    if wind is not None and fields:
+        raise QyapiError("Pass a wind dictionary or keyword fields, not both")
+    try:
+        block = update(sim._session.settings, fields if wind is None else wind)
+    except sim.settings.SettingError as exc:
+        raise QyapiError(str(exc), entity=exc.field) from exc
+    sample = sim._sample_wind(block, sim._session.substeps + 1)
+    sim._session.settings = block
+    return dict(run_id=run_id, next_sample=sample.report(), configuration_id=block.identifier)
+
+
 def advance(run_id, *, substeps=None, duration_s=None, targets=(), sample_every=None,
             defer=False, max_steps=10000):
     """Advance by count or seconds, with optional target rows, solver sampling and deferred writeback."""
@@ -95,6 +110,7 @@ def advance(run_id, *, substeps=None, duration_s=None, targets=(), sample_every=
         raise QyapiError("Expected a positive sample interval")
     plans = _motion(targets)
     engine = sim._bound_engine()
+    sim._update_wind(engine)
     manager = sim.simulation_manager
     session.mode = sim.MODE_STEPPING
     start = time.perf_counter()

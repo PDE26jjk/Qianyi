@@ -109,6 +109,21 @@ def collect(solver=None, parameters=None):
     Refresh meshes and number the final participants exactly as a run would,
     without creating or activating any simulation shape keys.
     """
+    from ..model.solver_settings import resolve
+    from ..model.wind import KEYS
+    block = resolve(bpy.context.scene.qmyi.solver, solver=solver)
+    solver = block.solver
+    sample = block.sample()
+    numeric = block.numeric(sample)
+    if parameters is None:
+        parameters = numeric
+    elif sample is not None:
+        parameters = {**numeric, **parameters}
+        if any(parameters[k] != numeric[k] for k in KEYS):
+            # Explicit numeric captures describe a frozen override, not a live object.
+            from dataclasses import replace
+            sample = replace(sample, mode="MANUAL", object_name=None,
+                             numbers=tuple(float(parameters[k]) for k in KEYS))
     entries, sewings = build_scene_payload(ensure_shape_keys=False, solver=solver, parameters=parameters)
 
     arrays = {}
@@ -183,6 +198,8 @@ def collect(solver=None, parameters=None):
             "world": "obj{i}_vertices is the local rest position, obj{i}_world_matrix maps it to world space",
         },
     }
+    if sample is not None:
+        payload["wind"] = sample.report()
     return {"json": payload, "arrays": arrays}
 
 

@@ -100,7 +100,8 @@ def main():
         raise RuntimeError("Use a fresh background session")
     folder.mkdir(parents=True,exist_ok=False)
     api = client()
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    # Keep the installed extension enabled while clearing the startup scene.
+    bpy.ops.wm.read_homefile(use_empty=True, load_ui=False)
     bpy.ops.mesh.primitive_cylinder_add(vertices=32,radius=.054,depth=.32,location=(0,0,.48))
     bpy.context.object.name = "Arm"
     api.data.simulation.register_collider("Arm")

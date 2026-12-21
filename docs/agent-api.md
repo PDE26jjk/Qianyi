@@ -451,11 +451,58 @@ generator into the project with `generators.create()`.
 | `qyapi.sim.stop()` | - | status after it stops |
 | `qyapi.sim.read(patterns=None)` | one pattern name or a list | `{"objects": [{name, object, vertex_count, local, world, non_finite}]}` |
 | `qyapi.sim.reset()` | - | how many objects went back to the rest pose |
+| `qyapi.sim.check_intersections(*, scene=False)` | optional scene snapshot | source, clear flag, edge–face hits, degenerate count and first conflicting objects |
+| `qyapi.sim.contact_status()` | loaded simulation | clipping counters, minimum travel fraction and blocked state |
+| `qyapi.sim.memory_usage()` | loaded simulation | tracked device buffer capacities and shares by subsystem |
 
 The intended sequence is `prepare()` once, then `step()` as often as needed,
 then `read()`. `prepare()` owns the order the engine needs: refresh identities,
 test every outline, apply the solver parameters, build the payload (regenerating
 a mesh whose granularity changed) and hand it to the engine. It is repeatable.
+
+### Contact protection and grabbing
+
+Use **Check Mesh Intersections** in the 3D Simulation panel to inspect the
+simulation meshes without advancing time. Rebuild stale meshes first.
+**Free** and **Strict** set editable PDNewton values for the next run.
+Fine-tune them under **Solver → Protection**. The matching Qianyi_DP
+extension is required for diagnostics, protected stepping and spring picks.
+
+~~~python
+sim = qyapi.sim
+check = sim.check_intersections()
+if check["clear"]:
+    run = sim.prepare(preset="strict", parameters={"pick_omega": 85.0})
+    sim.step(10)
+    print(sim.contact_status())
+    print(sim.memory_usage()["fractions"])
+else:
+    print(check["crossings"], check["degenerate"], check["objects"])
+~~~
+
+- Free retains direct grabbing and allows recovery from crossings. Strict
+  enables experimental Planar-DAT, three sliding passes and spring grabbing,
+  and turns off edge–face recovery. Combine either preset with overrides,
+  e.g. `sim.configure(preset="free", parameters={"pick_spring": True})`.
+  Use `sim.presets()` for all values. Configure changes the scene while
+  prepare applies temporary settings. Captures record the resolved parameters.
+- Increase `pick_omega` (rad/s) for a firmer response. `pick_damping` is the
+  damping ratio and `pick_max_dv` limits speed change per spring per step
+  (m/s). Lower `dat_relaxation` for more conservative travel. More
+  `dat_slide_passes` (0–4) may reduce sticking at an additional GPU cost.
+- The check reads the active run or an idle scene. Use `scene=True` for a
+  synchronized scene snapshot while live playback is stopped. A hit counts
+  an edge against a face. Legal seam coincidences are allowed. The check
+  covers simulation surfaces, excluding collisions between two obstacles.
+  It does not validate thickness or the final rendered surface.
+- Strict requires a separated start. If an update is blocked, stop playback,
+  inspect the meshes and collider motion, fix the conflict and prepare
+  again. For existing crossings, try Free or reposition the panels first.
+  A clipped step can still advance. Check `limited_steps` and the latest
+  `min_fraction` when diagnosing slow movement.
+- **Refresh GPU Memory** reports tracked buffer capacities in MiB. Each
+  fraction uses `total_bytes` from the same sample, excluding driver overhead
+  and unrelated Blender allocations.
 
 ### Wind
 

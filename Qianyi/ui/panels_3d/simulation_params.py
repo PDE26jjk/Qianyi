@@ -6,6 +6,7 @@ mode adds the engine debug group and the custom key/value list.
 """
 
 import math
+import textwrap
 import re
 
 import bpy
@@ -93,6 +94,8 @@ def _make_group_panel(group, specs, index):
 
     def draw(self, context):
         solver = context.scene.qmyi.solver
+        if group == "Protection":
+            self.layout.enabled = solver.solver_name == "PDNewton"
         if group == "Wind":
             _draw_wind(self.layout, context, solver, specs)
             return
@@ -230,6 +233,107 @@ class DisableSavedWindOperator(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class ContactPresetOperator(bpy.types.Operator):
+    bl_idname = "qmyi.contact_preset"
+    bl_label = "Apply Contact Preset"
+    bl_description = "Set editable contact defaults for the next PDNewton run"
+    preset: bpy.props.EnumProperty(items=(("free", "Free", ""), ("strict", "Strict", "")))
+
+    def execute(self, context):
+        from ...qyapi import sim, QyapiError
+        try:
+            sim.configure(preset=self.preset)
+        except QyapiError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class ContactInspectOperator(bpy.types.Operator):
+    bl_idname = "qmyi.contact_inspect"
+    bl_label = "Check Mesh Intersections"
+    bl_description = "Check the current simulation mesh without stepping or repairing it"
+
+    def execute(self, context):
+        from ...qyapi import sim, QyapiError
+        from ...simulation.simulation_manager import simulation_manager as manager
+        try:
+            result = sim.check_intersections(scene=not manager.running and not sim.status()["unsynced"])
+        except QyapiError as error:
+            manager.contact_check = None
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        manager.contact_check = result
+        self.report({'INFO'} if result["clear"] else {'WARNING'},
+                    f"{result['crossings']} edge-face hits, {result['degenerate']} degenerate faces")
+        return {'FINISHED'}
+
+
+class ContactMemoryOperator(bpy.types.Operator):
+    bl_idname = "qmyi.contact_memory"
+    bl_label = "Refresh GPU Memory"
+    bl_description = "Sample tracked device buffers of the prepared or running solver"
+
+    def execute(self, context):
+        from ...qyapi import sim, QyapiError
+        from ...simulation.simulation_manager import simulation_manager as manager
+        try:
+            manager.contact_memory = sim.memory_usage()
+        except QyapiError as error:
+            manager.contact_memory = None
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+def draw_contact(layout, context):
+    from ...simulation.simulation_manager import simulation_manager as manager
+    solver = context.scene.qmyi.solver
+    layout.label(text="Contact presets · next run")
+    row = layout.row(align=True)
+    row.enabled = not manager.running
+    row.operator("qmyi.contact_preset", text="Free").preset = "free"
+    row.operator("qmyi.contact_preset", text="Strict").preset = "strict"
+    switches = layout.column(align=True)
+    switches.enabled = solver.solver_name == "PDNewton" and not manager.running
+    switches.prop(solver, "planar_dat")
+    switches.prop(solver, "pick_spring")
+    if solver.solver_name != "PDNewton":
+        layout.label(text="Contact controls require PDNewton", icon='INFO')
+    if solver.solver_name == "PDNewton" and solver.planar_dat:
+        layout.label(text="Experimental · separated start", icon='INFO')
+    if not solver.apply_on_start:
+        layout.label(text="Panel settings disabled", icon='ERROR')
+    if manager.running and manager.live_settings is not None:
+        active = manager.live_settings.values.get("planar_dat", False)
+        layout.label(text="Running with Planar-DAT" if active else "Running without Planar-DAT")
+    if manager.contact_stats and manager.contact_stats.get("limited_steps"):
+        layout.label(text=f"Clipped steps: {manager.contact_stats['limited_steps']}", icon='INFO')
+    if manager.contact_error:
+        layout.label(text="Simulation issue", icon='ERROR')
+        for message in textwrap.wrap(manager.contact_error, width=38):  # One UI row per line.
+            layout.label(text=message, translate=False)
+    layout.operator("qmyi.contact_inspect", icon='VIEWZOOM')
+    hit = manager.contact_check
+    if hit is not None:
+        box = layout.box()
+        box.label(text=f"Last check: {hit['crossings']} hits, {hit['degenerate']} degenerate",
+                  icon='ERROR' if hit['crossings'] or hit['degenerate'] else 'CHECKMARK')
+        if hit.get("objects"):
+            box.label(text=" / ".join(hit["objects"]), translate=False)
+            box.label(text=f"Edge {hit['edge']} · Face {hit['face']}")
+    layout.operator("qmyi.contact_memory", icon='FILE_REFRESH')
+    mem = manager.contact_memory
+    if mem is not None:
+        box = layout.box()
+        box.label(text=f"Tracked buffers: {mem['total_bytes']/2**20:.2f} MiB")
+        for name, size in sorted(mem["bytes"].items(), key=lambda pair: -pair[1]):  # One UI row per subsystem.
+            if size:
+                row = box.row()
+                row.label(text=name)
+                row.label(text=f"{size/2**20:.2f} MiB  {mem['fractions'][name]:.1%}")
+
+
 class FittingPresetOperator(bpy.types.Operator):
     bl_idname = "qmyi.solver_fitting"
     bl_label = "Apply Fitting Preset"
@@ -311,6 +415,9 @@ classes = (
     ApplySolverParametersOperator,
     DisableSavedWindOperator,
     FittingPresetOperator,
+    ContactPresetOperator,
+    ContactInspectOperator,
+    ContactMemoryOperator,
     LoadSolverDefaultsOperator,
     ImportSolverParametersOperator,
     AddCustomParameterOperator,

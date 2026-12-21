@@ -25,6 +25,8 @@ class QY_PT_simulation(VIEW_3D_PT_qmyi_base):
                 box.label(text=name)
             box.label(text="fix them before starting a simulation")
 
+        from .simulation_params import draw_contact
+        draw_contact(layout.box(), context)
         layout.prop(scene_props, "enable_free_simulation", toggle=True)
         row = layout.row()
         row.prop(scene_props, "next_n_frames")

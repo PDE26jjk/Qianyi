@@ -169,14 +169,18 @@ def participation_objects():
     yield from obstacles
 
 
-def build_scene_payload(*, ensure_shape_keys, solver=None, parameters=None):
+def build_scene_payload(*, ensure_shape_keys, solver=None, parameters=None, inspection=False):
     """Use the same final object order for live simulation, stepping and capture."""
     refresh_all_uuids()
     projects = dict.fromkeys(obj.qmyi_simulation_props.pattern.project
                              for obj in participation_objects()
                              if obj.qmyi_simulation_props.is_pattern_mesh)
-    for project in projects:
-        project.prepare_pattern_meshes()
+    if not inspection:
+        for project in projects:  # Per-project Blender mesh preparation.
+            project.prepare_pattern_meshes()
+    elif any(pattern.mesh_pending for project in projects for pattern in project.patterns
+             if pattern.simulation_state != 'EXCLUDED'):
+        raise ValueError("Rebuild pending meshes before checking the scene")
 
     # Preparation can replace meshes. Number only the final list, never the
     # objects saved by the previous run or the pre-rebuild scene.
@@ -214,6 +218,8 @@ def build_scene_payload(*, ensure_shape_keys, solver=None, parameters=None):
                     raise ValueError(f"Invalid stitch on {sides[column].name!r} in sewing {seam.name!r}")
             sewings.append(data)
             active_seams.append(seam)
+    if inspection:
+        return entries, sewings
     from ..model.rest_shape import compile_rest
     panel = bpy.context.scene.qmyi.solver
     compile_rest({obj.qmyi_simulation_props.pattern: entries[i] for obj, i in cloth_indices.items()},
@@ -328,7 +334,31 @@ class SimulationManager:
             self.simulator.set_parameters(sample.numeric())
             self.last_wind = replace(sample, step=self.run_count + 1)
 
+    contact_error = ""
+    contact_stats = None
+    contact_check = None
+    contact_memory = None
+
+    def validate_contact_start(self, block):
+        self.contact_error = ""
+        self.contact_stats = None
+        self.contact_check = None
+        self.contact_memory = None
+        if block is not None and block.values.get("planar_dat"):
+            result = self.simulator.check_intersections()
+            self.contact_check = result
+            if result["crossings"] or result["degenerate"] or result["blocked"]:
+                self.contact_error = "Planar-DAT requires a separated start. Check intersections or use Free."
+                raise ValueError(self.contact_error)
+
     def _update_one_frame(self):
+        try:
+            self._advance_one_frame()
+        except Exception as error:
+            self.contact_error = str(error)
+            self.running = False
+
+    def _advance_one_frame(self):
         for i, data in enumerate(self.simulated_objects):
             if data['obj'].matrix_world != self.world_matrixs[i]:
                 self.world_matrixs[i] = data['obj'].matrix_world.copy()
@@ -344,12 +374,11 @@ class SimulationManager:
             # console.info('updated',self.world_matrixs[i])
         # self.simulator.update_once()
         # for i in range(2):
-        try:
-            if sample is not None:
-                self._submit_wind(sample)
-            self.simulator.update(self._step_h())
-        except:
-            self.running = False
+        if sample is not None:
+            self._submit_wind(sample)
+        self.simulator.update(self._step_h())
+        if self.live_settings and self.live_settings.values.get("planar_dat"):
+            self.contact_stats = self.simulator.contact_status()
         self.run_count += 1
 
         # start = time.time()
@@ -486,6 +515,15 @@ class SimulationManager:
         }
 
     def _apply_blender_data(self):
+        if self.contact_error and not self.running:
+            controls = bpy.context.scene.qmyi.simulation
+            # The worker already cleared running. Stop its scheduled task
+            # explicitly before the property callback checks the live flag.
+            self.stop_simulation()
+            if controls.enable_free_simulation:
+                controls.enable_free_simulation = False
+            report_error(self.contact_error)
+            return None
         update_time_step = 0.016
         if self.running and not self._sample_live_wind(bpy.context.scene):
             return None
@@ -642,17 +680,24 @@ class SimulationManager:
             if data['obj'].matrix_world != self.world_matrixs[i]:
                 self.world_matrixs[i] = data['obj'].matrix_world.copy()
                 self.simulator.update_world_matrix(i, self.world_matrixs[i])  # TODO lerp
-        for t in range(update_times):
-            if len(vertices_data) > 0:
-                for i, vertices in vertices_data.items():
+        for t in range(update_times):  # Each substep consumes its predecessor.
+            try:
+                for i, vertices in vertices_data.items():  # One native upload per object.
                     vertices_lerp = vertices
                     if i in self.pending_frame_vertices:
                         a = (t + 1) / update_times
                         vertices_lerp = self.pending_frame_vertices[i] * (1 - a) + vertices_lerp * a
                     self.simulator.update_local_vertices(i, vertices_lerp)
-            self.simulator.update(update_time_step)
+                self.simulator.update(update_time_step)
+            except (RuntimeError, ValueError, IndexError) as error:
+                self.contact_error = str(error)
+                scene.qmyi.simulation.simulation_with_animation = False
+                report_error(self.contact_error)
+                return
             self.run_count += 1
         self.pending_frame_vertices = vertices_data
+        if self.live_settings and self.live_settings.values.get("planar_dat"):
+            self.contact_stats = self.simulator.contact_status()
 
         sim_data_flat = self.simulator.get_simulation_data().reshape(-1)
         self.apply_simulation_data(sim_data_flat)
@@ -692,6 +737,8 @@ class SimulationManager:
 
         panel = bpy.context.scene.qmyi.solver
         block = prepared
+        if block is None and not panel.apply_on_start and (panel.planar_dat or panel.pick_spring):
+            raise ValueError("Enable Apply on Start to use Planar-DAT or spring grab")
         if block is None and panel.apply_on_start:
             block = resolve(panel)
         sample = block.sample() if block is not None else None
@@ -706,8 +753,10 @@ class SimulationManager:
             self.setup_data(block)
             self.simulator = block.submit(sample) if block is not None else Qianyi_DP.simulator
             self.simulator.input_data({"mesh_list": self.simulated_objects, "sewings": self.sewings})
+            self.validate_contact_start(block)
         except Exception as exc:
             sim._discard_payload(keep_colors=True)
+            self.contact_error = str(exc)
             raise ValueError(f"Simulation startup failed: {exc}") from exc
         self.live_settings = block
         self.live_id = uuid.uuid4().hex

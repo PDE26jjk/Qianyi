@@ -465,7 +465,9 @@ The field is global. Blender falloff, shielding and field noise are ignored.
 sim.wind("run") distinguishes authored inputs, resolved velocity and last submission.
 """,
     "solver": """sim.parameter_schema() lists managed names, units and ranges.
-sim.presets() expands fitting_v1. Unset properties inherit frontend defaults.
+sim.presets() expands fitting_v1, free and strict. Unset fields inherit frontend defaults.
+sim.check_intersections() inspects simulated surfaces without stepping. sim.contact_status()
+reports clipping and sim.memory_usage() gives device buffer bytes and fractions for a run.
 sim.prepare overlays the optional preset and caller values on the scene.
 sim.parameters(source="run") describes the submitted block, not native readback.
 After synchronization, sim.configure(run_id=token) persists the managed fields

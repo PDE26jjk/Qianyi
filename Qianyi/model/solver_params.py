@@ -139,6 +139,18 @@ PARAMETERS = (
     ParameterSpec("warm_start", "Warm start mode", INT, FITTING_V1["warm_start"], 0, 3, "PDNewton"),
     ParameterSpec("pd_drag_follow", "Drag follow", FLOAT, .1, 0, 1, "PDNewton"),
 
+    ParameterSpec("planar_dat", "Planar-DAT", BOOL, False, group="Protection",
+                  description="Limit swept surface motion in PDNewton. Requires a separated start"),
+    ParameterSpec("dat_relaxation", "Travel fraction", FLOAT, .9, .01, .999, "Protection",
+                  "Allowed fraction of travel to each division plane"),
+    ParameterSpec("dat_slide_passes", "Sliding passes", INT, 1, 0, 4, "Protection",
+                  "Correct closing motion before the final swept safety pass"),
+    ParameterSpec("pick_spring", "Spring grab", BOOL, False, group="Protection",
+                  description="Use a compliant force instead of moving the grabbed triangle directly"),
+    ParameterSpec("pick_omega", "Grab frequency (rad/s)", FLOAT, 120., 0., 2000., "Protection"),
+    ParameterSpec("pick_damping", "Damping ratio", FLOAT, 1., 0., 5., "Protection"),
+    ParameterSpec("pick_max_dv", "Grab impulse limit (m/s)", FLOAT, 2., .001, 100., "Protection"),
+
     ParameterSpec("velocity_damping", "Velocity damping (1/s)", FLOAT, 0.5, 0.0, 100.0, "Damping",
                   "End-of-step velocity floor"),
     ParameterSpec("creep_damping", "Creep damping (1/s)", FLOAT, 50.0, 0.0, 1000.0, "Damping",

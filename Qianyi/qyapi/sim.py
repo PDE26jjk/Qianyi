@@ -139,8 +139,67 @@ def parameter_schema():
 
 
 def presets():
-    """List versioned fitting presets and their explicit parameter overlays."""
+    """List editable solver and contact parameter overlays."""
     return settings.presets()
+
+
+def _contact_query(method, *, scene=False):
+    """Use the bound run, or inspect an idle scene without stepping or creating shape keys."""
+    import Qianyi_DP
+    from ..simulation.simulation_manager import build_scene_payload
+    manager = simulation_manager
+    engine = Qianyi_DP.simulator
+    if not hasattr(engine, method) or not hasattr(engine, "inspect_meshes"):
+        raise QyapiError("Update Qianyi_DP to use contact diagnostics.", code="UNSUPPORTED")
+    if _session.mode == MODE_STEPPING:
+        raise QyapiError("Finish the current step before inspecting contacts.")
+    entries = manager.simulated_objects
+    source = "live" if manager.running else "run"
+    snapshot = None
+    try:
+        if not manager.running:
+            if _session.prepared and not scene:
+                _check_run(_session.run_id)
+            elif method == "check_intersections":
+                _require_synced()
+                source = "scene"
+                entries, sewings = build_scene_payload(ensure_shape_keys=False, inspection=True)
+                if not entries or entries[0]["object_type"] != 0:
+                    raise QyapiError("No participating cloth mesh.")
+                snapshot = {"mesh_list": entries, "sewings": sewings}
+            elif manager.simulator is None:
+                raise QyapiError("Prepare a simulation first.")
+        if snapshot is not None:
+            result = dict(engine.inspect_meshes(snapshot))
+        else:
+            result = dict(getattr(engine, method)())
+        result["source"] = source
+        if method == "check_intersections":
+            result["objects"] = [entries[i]["obj"].name for i in (result["object_a"], result["object_b"])
+                                 if 0 <= i < len(entries)]
+            result["clear"] = not (result["crossings"] or result["degenerate"] or result["blocked"])
+        return result
+    except QyapiError:
+        raise
+    except Exception as error:
+        raise QyapiError(str(error), code="SOLVER_FAILED") from error
+
+
+def check_intersections(*, scene=False):
+    """Check the run, or the current scene if idle. Force a scene snapshot with scene=True."""
+    if scene and simulation_manager.running:
+        raise QyapiError("Stop live simulation before requesting a scene snapshot.")
+    return _contact_query("check_intersections", scene=scene)
+
+
+def contact_status():
+    """Return the latest Planar-DAT clip count and blocked state."""
+    return _contact_query("contact_status")
+
+
+def memory_usage():
+    """Return bytes and shares of tracked GPU buffers on the loaded simulator."""
+    return _contact_query("memory_usage")
 
 
 def wind(source="scene"):
@@ -297,6 +356,7 @@ def configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=
         stored = settings.commit(panel, solver, fields, wind=binding)
     except Exception as exc:
         raise QyapiError(str(exc), code="WRITE_FAILED", entity=getattr(exc, "field", None)) from exc
+    simulation_manager.contact_error = ""
     if _session.prepared and stored.identifier != _session.settings.identifier:
         _discard_payload(keep_colors=True)
     result = _report(stored)
@@ -349,7 +409,7 @@ def status():
         "solver_source": block.solver_source if block else None,
         "parameters_source": _source(block) if block else None,
         "parameter_count": len(block.values) if block else 0,
-        "last_error": _session.last_error,
+        "last_error": _session.last_error or manager.contact_error or None,
         "panel_next_n_frames": frame_hint,
     }
 
@@ -392,6 +452,7 @@ def prepare(solver=None, parameters=None, step_h=None, *, preset=None, wind=None
         manager.setup_data(block)
         manager.simulator = block.submit(sample)
         manager.simulator.input_data({"mesh_list": manager.simulated_objects, "sewings": manager.sewings})
+        manager.validate_contact_start(block)
         summary = _payload_summary(manager, solver, values, solver_source, parameters_source, step_h)
         binding = _input_key()
         summary["participants"] = _participants(manager)
@@ -399,6 +460,7 @@ def prepare(solver=None, parameters=None, step_h=None, *, preset=None, wind=None
         _discard_payload(keep_colors=True)
         _session.mode = MODE_FAILED
         _session.last_error = str(error)
+        manager.contact_error = str(error)
         from ..model.rest_shape import RestError
         code = "INVALID_REST_SHAPE" if isinstance(error, RestError) else "SOLVER_FAILED"
         raise QyapiError(str(error), code=code) from error
@@ -488,6 +550,9 @@ def _engine_statistics(engine):
         if residuals is not None:
             statistics["residuals"] = {
                 str(key): float(value) for key, value in dict(residuals).items()}
+    if hasattr(engine, "contact_status"):
+        statistics["contact"] = dict(engine.contact_status())
+        simulation_manager.contact_stats = statistics["contact"]
     return statistics
 
 
@@ -541,6 +606,7 @@ def step(frames=1, dt=None):
         _session.mode = MODE_FAILED
         _session.prepared = False
         _session.last_error = f"{type(error).__name__}: {error}"
+        manager.contact_error = _session.last_error
         console.error("qyapi.sim.step failed: ", _session.last_error)
         raise QyapiError(
             f"the engine failed during a step: {_session.last_error}",
@@ -693,6 +759,10 @@ def _discard_payload(*, keep_colors=False):
     if manager.running:
         manager.stop_simulation()
         manager.stop_simulation_with_animation()
+    manager.contact_check = None
+    manager.contact_memory = None
+    manager.contact_stats = None
+    manager.contact_error = ""
     manager.simulated_objects.clear()
     manager.world_matrixs.clear()
     manager.sewings.clear()
@@ -775,6 +845,10 @@ def reset():
             cleared += 1
 
     summary = status()
+    simulation_manager.contact_check = None
+    simulation_manager.contact_memory = None
+    simulation_manager.contact_stats = None
+    simulation_manager.contact_error = ""
     _session.clear()
     return {"objects": cleared, "mode": _session.mode, "before_reset": summary}
 

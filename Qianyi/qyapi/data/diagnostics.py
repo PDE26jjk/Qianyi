@@ -3,13 +3,132 @@ import numpy as np
 import bpy
 from mathutils.bvhtree import BVHTree
 
-from . import mesh, sewing
+from . import mesh, sewing, simulation
 from .. import sim, _address as addr
 from ..errors import QyapiError
 
 
 def _tree(xyz, faces):
     return BVHTree.FromPolygons(xyz.tolist(),faces.tolist(),all_triangles=True)
+
+
+class _DrivenSurface:
+    """Only tested faces are compacted. Report indices in the original mesh."""
+
+    def __init__(self, row, item):
+        self.name = row["object"]
+        self.index = row["index"]
+        faces = item["triangles"].reshape(-1, 3)
+        if row["role"] == "cloth":
+            # Use the effective mask (including frozen panels). Attached
+            # vertices follow a surface and are not direct position targets.
+            fixed = (item["fixed_vertices"] > .01) & (item["attached_vertices"] <= .01)
+            self.face_ids = np.flatnonzero(fixed[faces].all(axis=1))
+            self.used, local = np.unique(faces[self.face_ids], return_inverse=True)
+            self.faces = local.reshape(-1, 3)
+        else:
+            self.face_ids = range(len(faces))
+            self.used = slice(None)
+            self.faces = faces
+        self.matrix = np.array(item["obj"].matrix_world, dtype=np.float64)
+        base = item.get("vertices_sim", item["vertices"]).reshape(-1, 3)
+        self.initial = sim._session.targets.get(self.index, base)
+        self.tree = None
+
+    def update(self, plans):
+        if self.index not in plans and self.tree is not None:
+            return
+        xyz = plans[self.index][1] if self.index in plans else self.initial
+        world = xyz[self.used] @ self.matrix[:3, :3].T + self.matrix[:3, 3]
+        if not np.isfinite(world).all() or np.any(abs(world) > np.finfo("f").max):
+            raise QyapiError("Invalid world positions", code="INVALID_ARRAY", entity=self.name)
+        self.tree = _tree(world, self.faces)
+
+
+def inspect_fixed_motion(run_id, samples, *, first_only=False):
+    """Find fully fixed cloth faces intersecting colliders at supplied poses, without stepping.
+
+    Pass an iterable of (integer frame, targets) in increasing order. Targets
+    use data.simulation.advance rows in local metres. Omitted participants
+    hold their previous targets. Object transforms are sampled once on entry.
+    Set first_only=True to stop after the first conflicting sample. The
+    affected_faces mapping collects local cloth triangle IDs across samples.
+    A null conflict count means no eligible face pair. No interpolation,
+    self-contact, attachment reconstruction or solver update is performed.
+    """
+    sim._check_run(run_id)
+    if not isinstance(first_only, bool):
+        raise QyapiError("first_only must be a boolean")
+    table = sim._session.prepared_summary["participants"]
+    objects = sim.simulation_manager.simulated_objects
+    steps = sim._session.substeps
+
+    def check_binding():
+        sim._check_run(run_id)
+        if sim._session.substeps != steps:
+            raise QyapiError("Run advanced during motion inspection", code="STALE_RUN")
+
+    cloth, colliders = [], []
+    for row, item in zip(table, objects):
+        surface = _DrivenSurface(row, item)
+        if len(surface.faces):
+            group = cloth if row["role"] == "cloth" else colliders
+            group.append(surface)
+
+    eligible = bool(cloth and colliders)
+    surfaces = cloth + colliders
+    affected = {}
+    count, previous, conflicts = 0, None, []
+    try:
+        samples = iter(samples)
+    except TypeError as exc:
+        raise QyapiError("Expected (frame, targets) samples") from exc
+    for sample in samples:
+        if not isinstance(sample, (list, tuple)) or len(sample) != 2:
+            raise QyapiError("Expected each sample to be (frame, targets)")
+        frame, targets = sample
+        if isinstance(frame, bool) or not isinstance(frame, (int, np.integer)):
+            raise QyapiError("Expected an integer frame")
+        frame = int(frame)
+        if previous is not None and frame <= previous:
+            raise QyapiError("Motion frames must increase", entity=frame)
+        previous = frame
+        count += 1
+        try:
+            targets = list(targets)
+        except TypeError as exc:
+            raise QyapiError("Expected participant rows", entity=frame) from exc
+        # A streaming producer may invalidate the binding between samples.
+        check_binding()
+        plans = simulation._motion(targets)
+        if not eligible:
+            continue
+        for surface in surfaces:
+            surface.update(plans)
+        hits = []
+        for panel in cloth:
+            for body in colliders:
+                pairs = panel.tree.overlap(body.tree)
+                if not pairs:
+                    continue
+                a, b = min(pairs)
+                affected.setdefault(panel.name, set()).update(int(panel.face_ids[i]) for i, _ in pairs)
+                hits.append({"cloth": panel.name, "collider": body.name, "pairs": len(pairs),
+                             "cloth_face": int(panel.face_ids[a]), "collider_face": int(body.face_ids[b])})
+        if hits:
+            conflicts.append({"frame": frame, "contacts": hits})
+            if first_only:
+                break
+    # Exhaustion can run a generator's cleanup after its last yield.
+    check_binding()
+    if not count:
+        raise QyapiError("Supply at least one motion sample")
+    return {"samples": count, "fixed_faces": sum(len(s.faces) for s in cloth),
+            "collider_faces": sum(len(s.faces) for s in colliders),
+            "conflict_frames": len(conflicts) if eligible else None,
+            "first_frame": conflicts[0]["frame"] if conflicts else None,
+            "affected_faces": {name: sorted(ids) for name, ids in affected.items()},
+            "stopped_on_hit": first_only and bool(conflicts), "conflicts": conflicts}
 
 
 def _surface(xyz, faces, representatives, welded):

@@ -480,6 +480,8 @@ vertices in metres. Move the collider for attached vertices, the panel for
 fixed pins. data.simulation.read reads the solver, while sim.read reads Blender.
 Call data.simulation.sync(run_id) to write back or discard(run_id) to abandon.
 Use sim.inspect for a JSON summary after sync, data.diagnostics.inspect for indices.
+Use data.diagnostics.inspect_fixed_motion(run_id, samples) to flag fixed faces
+intersecting colliders before advancing. Supply ordered (frame, targets) pairs.
 poses.save/restore preserve positions and transforms without solver history.
 """,
     "errors": """Catch QyapiError and read as_dict(). UNSYNCED_RESULTS requires sync or discard.

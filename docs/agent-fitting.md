@@ -121,6 +121,51 @@ in m³ and is absent on open meshes. Check nonmanifold counts too. Null means
 unmeasured. An unsupported force, contact or closure field must never be
 interpreted as a measured zero.
 
+## Check fixed faces before playback
+
+If a fully pinned waistband moves through an animated hand, no motion of the
+free cloth can separate those two prescribed surfaces. Check the intended
+targets before running a long take. After `run = qyapi.sim.prepare()`, use the
+same participant rows and arrays as `data.simulation.advance`. For example,
+`hand_xyz` and `belt_xyz` below are local-metre arrays shaped
+`(frame_count, vertex_count, 3)`, one array per object.
+
+```python
+objects = {item["object"]: item for item in run["participants"]}
+
+def poses():
+    for i, (hand, belt) in enumerate(zip(hand_xyz, belt_xyz, strict=True)):
+        yield first_frame + i, [
+            dict(objects["Hand"], vertices=hand),
+            dict(objects["Waistband"], vertices=belt),
+        ]
+
+report = qyapi.data.diagnostics.inspect_fixed_motion(run["run_id"], poses())
+if report["conflict_frames"] is None:
+    print("No fully fixed faces or no collider faces to check")
+elif report["conflicts"]:
+    print(report["first_frame"], report["conflicts"][0]["contacts"])
+```
+
+Supply strictly increasing integer frame labels. Omitted participants hold
+their previous target, starting from the bound run. Object matrices are
+sampled on entry. Bake rigid motion into the supplied local coordinates
+when the object transform would otherwise change. Keep the scene and run
+unchanged while providing samples. The call does not advance the timeline,
+change the run's targets, or cache animation. Pass `first_only=True` to stop
+on the first hit. In that case the counts cover only the consumed samples.
+
+Each hit reports object names, the number of overlapping triangle pairs,
+and one pair of zero-based triangle indices in the original local meshes.
+The `affected_faces` dictionary maps each affected cloth object name to the
+sorted union of its intersecting local triangle IDs over the checked samples.
+Use the triangle array from that run's mesh, before any remesh or editing.
+Only faces with all three vertices fixed count, including frozen panels.
+Surface attachments, partially pinned faces, cloth self-contact, thickness
+clearance and motion between samples are outside this check. An overlap
+can be a touch. Inspect the indicated location before editing the motion.
+Zero hits cannot certify the subsequent simulation.
+
 ## Verification scope
 
 The reference run used Blender 5.2.2 and the local extension build identified

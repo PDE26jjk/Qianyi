@@ -49,6 +49,7 @@ listed below.
 | `data.constraints` | `read` and `set_weights` expose dense arrays or sparse updates with indices and weights in [0,1]. |
 | `data.mapping` | `build` returns a reusable correspondence and `apply` transfers a vertex field or pin mask. |
 | `data.simulation` | `register_collider`, `advance`, `read`, `sync` and `discard` use run-specific bindings. |
+| `data.diagnostics.inspect_fixed_motion` | Check supplied collider and fixed-panel targets for face intersections without advancing a prepared run. See the [fitting guide](agent-fitting.md#check-fixed-faces-before-playback). |
 | `sim.inspect` and `data.diagnostics.inspect` | The former returns a summary. The latter adds local and concatenated indices for inspection. |
 
 Use `capabilities()` to enumerate live signatures and installed backend fields,

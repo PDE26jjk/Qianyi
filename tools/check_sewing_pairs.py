@@ -92,6 +92,102 @@ def same(actual, expected):
 
 
 class SewingPairs(unittest.TestCase):
+    def test_pleats_end_at_sewn_vertices(self):
+        # Two separate tabs at the waist. Only the skirt has pleat lines.
+        project = fresh()
+        pts = [(0, 0), (48, 0), (72, 0), (120, 0),
+               (120, 96), (72, 96), (48, 96), (0, 96)]
+        panels(project, points=pts)
+        qyapi.patterns.add_internal_line("A", [(48, 0), (48, 96)])
+        qyapi.patterns.add_internal_line("A", [(72, 96), (72, 0)])
+        for name in ("A", "B"):
+            qyapi.patterns.copy(name, mirror=True, anchor=(240, 0))
+        for a, b in (project.patterns[:2], project.patterns[2:]):
+            sew(project, a, b, [interval(a.edges[i]) for i in (0, 2)],
+                [interval(b.edges[i], 1, 0) for i in (6, 4)])
+        rows = material_pairs(project)
+        self.assertEqual(len(rows), 2)
+        for x, y in rows:
+            same(x[:, 0], [0, 12, 24, 36, 48, 72, 84, 96, 108, 120])
+            same(x[:, 0], y[:, 0])
+            same(x[:, 1], 0)
+            same(y[:, 1], 96)
+        for edge in project.patterns[0].require_sketch().all_edges():
+            self.assertEqual(len(edge.raw_sections()), 1)
+
+    def test_crossing_at_polyline_joint(self):
+        project = fresh()
+        a, b = panels(project, widths=(120, 168))
+        qyapi.patterns.add_internal_line("A", [(-24, 48), (0, 48), (120, 48), (144, 48)])
+        line = a.internal_lines[0]
+        pieces = a.require_sketch().line_sections(line)
+        self.assertEqual([p.outsize for p in pieces], [True, False, True])
+        for piece in pieces:
+            self.assertLess(piece.start_pos, piece.end_pos)
+        sew(project, a, b, [(line.edges[2], 1., line.edges[0], 0., True)], [interval(b.edges[0])])
+        x, y = material_pairs(project)[0]
+        same(x[:, 0], np.arange(120, -1, -12))
+        same(y[:, 0], np.arange(24, 145, 12))
+
+    def test_open_line_ending_on_boundary(self):
+        for x, outside in ((-36, True), (36, False)):
+            with self.subTest(outside=outside):
+                project = fresh()
+                panel(project, "A")
+                qyapi.patterns.add_internal_line("A", [(x, 48), (0, 48)])
+                sketch = project.patterns[0].require_sketch()
+                pieces = sketch.line_sections(sketch.internal_lines[0])
+                self.assertEqual([p.outsize for p in pieces], [outside])
+                self.assertEqual([len(e.raw_sections()) for e in sketch.edges], [1, 1, 1, 2])
+
+    def test_internal_joint_does_not_cut_a_zero_length_tail(self):
+        project = fresh()
+        panel(project, "A")
+        qyapi.patterns.add_internal_line("A", [(12, 48), (60, 48), (108, 48)])
+        qyapi.patterns.add_internal_line("A", [(60, 12), (60, 84)])
+        sketch = project.patterns[0].require_sketch()
+        for line in sketch.internal_lines:
+            parts = sketch.line_sections(line)
+            self.assertEqual(len(parts), 2)
+            self.assertIs(parts[1].prev, parts[0])
+            self.assertTrue(all(p.absolute_length() > 0 and not p.outsize for p in parts))
+
+    def test_touching_joint_keeps_both_sides_of_the_turn(self):
+        for x, outside in ((24, False), (-24, True)):
+            with self.subTest(outside=outside):
+                project = fresh()
+                panel(project, "A")
+                qyapi.patterns.add_internal_line("A", [(x, 24), (0, 48), (x, 72)])
+                sketch = project.patterns[0].require_sketch()
+                pieces = sketch.line_sections(sketch.internal_lines[0])
+                self.assertEqual([p.outsize for p in pieces], [outside, outside])
+
+    def test_real_cut_near_either_end(self):
+        project = fresh()
+        panel(project, "A")
+        for x in (1, 119):
+            qyapi.patterns.add_internal_line("A", [(x, 0), (x, 96)])
+        sketch = project.patterns[0].require_sketch()
+        for edge in (sketch.edges[0], sketch.edges[2]):
+            pieces = edge.raw_sections()
+            same([p.absolute_length() for p in pieces], [1, 118, 1])
+            for p in pieces:
+                self.assertIs(p.next.prev, p)
+                self.assertIs(p.prev.next, p)
+
+    def test_short_end_pieces_use_the_same_tolerance(self):
+        project = fresh()
+        panel(project, "A")
+        sketch = project.patterns[0].require_sketch()
+        sketch.recreate_sections()
+        edge = sketch.edges[0]
+        # Two sub-0.5 mm tails and a genuine midpoint. Include endpoints
+        # slightly outside the interval, as with accumulated float lengths.
+        cuts = [(t, 0) for t in (-1e-7, .002, .5, .5, .998, 1.0000001)]
+        sketch._split_section(edge.section_start, cuts)
+        self.assertEqual([(s.start_pos, s.end_pos) for s in edge.raw_sections()],
+                         [(0., .5), (.5, 1.)])
+
     def test_directions_across_a_shared_vertex(self):
         for ra in (False, True):
             for rb in (False, True):

@@ -448,17 +448,21 @@ class Sketch(PropertyGroup, ModelData, Selectable):
                      intersection["t_b"], intersection["state"])):
                 section = curves[curve][section_index].section_start
                 pending.setdefault(section, []).append((float(t), int(state)))
+        end_states = {}
         for section, cuts in pending.items():  # loop: one split per cut section
-            self._split_section(section, cuts)
-        self.mark_outside()
+            tail, state = self._split_section(section, cuts)
+            if state:
+                end_states[tail] = state
+        self.mark_outside(end_states)
         return len(intersections)
 
-    def _split_section(self, section, cuts) -> None:
+    def _split_section(self, section, cuts) -> tuple[SectionRaw, int]:
         """Cut one section at these ``(t, state)`` positions, lowest first.
 
         The same splice the pattern path uses, with the shortest-piece guard
         measured on this Sketch instead of on a pattern's granularity: a cut
-        closer than `MIN_PIECE_MM` to the one before it is the same crossing.
+        closer than `MIN_PIECE_MM` to an endpoint or an existing cut shares
+        that boundary. Return the last piece and any crossing at its end.
         """
         length = section.end_pos - section.start_pos
         # A length is what the last draw pass measured; an edge that has not been
@@ -469,8 +473,15 @@ class Sketch(PropertyGroup, ModelData, Selectable):
         start_pos = section.start_pos
         piece = section
         last = 0.0
+        end_state = 0
         for t, state in sorted(cuts, key=lambda entry: entry[0]):
-            if t - last < minimum:
+            # An endpoint already exists. Inserting [1, 1] here would add
+            # a spurious section to only one side of a sewn edge.
+            if t >= 1.0 or (t > 0.5 and 1.0 - t < minimum):
+                if state:
+                    end_state = state
+                continue
+            if t <= last or t - last < minimum:
                 if state != 0:
                     piece.io_state = state
                 continue
@@ -492,8 +503,9 @@ class Sketch(PropertyGroup, ModelData, Selectable):
             piece.next = new_sec
             piece = new_sec
             last = t
+        return piece, end_state
 
-    def mark_outside(self) -> int:
+    def mark_outside(self, end_states=None) -> int:
         """Mark the pieces of every internal line that lie outside the outline.
 
         A crossing that enters the outline is state 2 and one that leaves is
@@ -501,31 +513,22 @@ class Sketch(PropertyGroup, ModelData, Selectable):
         and every run between an exit and the next entry are outside. Returns
         how many pieces were marked.
         """
+        end_states = end_states or {}
         marked = 0
-        for line in self.internal_lines:  # loop: one chain per internal line
+        for line in self.internal_lines:
             sections = self.line_sections(line)
-            if not sections:
-                continue
-            crossings = [index for index, section in enumerate(sections)
-                         if section.io_state != 0]
-            for index, section in enumerate(sections):
-                section.outsize = False
-            if not crossings:
-                continue
-            if sections[crossings[0]].io_state == 2:
-                for section in sections[:crossings[0]]:
-                    section.outsize = True
-                    marked += 1
-            if sections[crossings[-1]].io_state == 1:
-                for section in sections[crossings[-1]:]:
-                    section.outsize = True
-                    marked += 1
-            for index in range(len(crossings) - 1):
-                if sections[crossings[index]].io_state != 1:
-                    continue
-                for section in sections[crossings[index]:crossings[index + 1]]:
-                    section.outsize = True
-                    marked += 1
+            # Keep the incoming and outgoing events distinct. A line can
+            # touch the outline and turn back at the very same vertex.
+            first = next((s.io_state or end_states[s] for s in sections
+                          if s.io_state or s in end_states), 0)
+            outside = first == 2
+            for section in sections:
+                if section.io_state:
+                    outside = section.io_state == 1
+                section.outsize = outside
+                marked += int(outside)
+                if section in end_states:
+                    outside = end_states[section] == 1
         return marked
 
     def update(self) -> None:

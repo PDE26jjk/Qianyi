@@ -194,19 +194,20 @@ def walk_pieces(start, end, reverse) -> list:
 def side_walk(side) -> list:
     """The samples one side stitches, in stitch order.
 
-    Built here from the model's own pieces (`side_pieces`) rather than read off
-    the model: what this check wants is an independent walk to compare the pairs
-    against, and a piece a drawn run ends at contributes the run's own end - after
-    its samples, or before them when the run is walked backwards.
+    Reconstruct the walk from directed pieces, independently of the final
+    stitch pairs. The next head normally supplies the previous piece's tail.
+    At a clipping boundary the next head is a sentinel instead.
     """
     from qmyi.model.sewing import side_pieces
 
     walked = []
-    for _piece, samples, head, tail, ends_run, _run, far_first in side_pieces(side):
-        if ends_run and far_first:
-            walked.append(int(head))
+    previous_tail = -1
+    for _piece, samples, head, tail, ends_run, _run, _ in side_pieces(side):
+        if head < 0 <= previous_tail:
+            walked.append(int(previous_tail))
         walked.extend(int(value) for value in samples)
-        if ends_run and not far_first:
+        previous_tail = -1 if ends_run else tail
+        if ends_run:
             walked.append(int(tail))
     return walked
 

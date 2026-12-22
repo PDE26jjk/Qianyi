@@ -160,49 +160,30 @@ class ObjectSimulationProperties(PropertyGroup):
         if self.attach_pin_group_name not in obj.vertex_groups:
             obj.vertex_groups.new(name=self.attach_pin_group_name)
 
-    def _weight_cache(self, key):
-        """The weights this add-on last wrote for one group, or None.
+    def vertex_group_weights(self, *keys):
+        """Read the requested groups together, including edits made outside Qianyi.
 
-        Reading a vertex group means visiting every vertex through RNA, which
-        costs tens of milliseconds on a fine pattern, and the only writer of these
-        groups is this add-on (`set_vertex_group_weight`, called after a rebuild
-        restored them). The array it wrote is kept here and handed back while the
-        vertex count still matches; anything else falls back to reading the group.
+        RNA can create a new Python wrapper on every property access. Caching on
+        that wrapper misses across calls and can return stale data after painting
+        through another wrapper. Share only the current traversal instead.
         """
-        cache = getattr(self, "weight_cache", None)
-        if cache is None:
-            return None
-        entry = cache.get(key)
-        if entry is None or entry[0] != len(self.id_data.data.vertices):  # ??? vertices position ???
-            return None
-        return entry[1]
-
-    def _store_weight_cache(self, key, weights_np) -> None:
-        cache = getattr(self, "weight_cache", None)
-        if cache is None:
-            cache = {}
-            self.weight_cache = cache
-        cache[key] = (len(self.id_data.data.vertices), weights_np)
+        obj = self.id_data
+        vertices = obj.data.vertices
+        weights = {key: np.zeros(len(vertices), dtype=np.float32) for key in keys}
+        by_index = {group.index: values for key, values in weights.items()
+                    if (group := obj.vertex_groups.get(key)) is not None}
+        if by_index:
+            for index, vertex in enumerate(vertices):
+                groups = vertex.groups
+                if groups:
+                    for membership in groups:
+                        values = by_index.get(membership.group)
+                        if values is not None:
+                            values[index] = membership.weight
+        return weights
 
     def get_vertex_group_weight(self, key):
-        cached = self._weight_cache(key)
-        if cached is not None:
-            return cached.copy()
-        obj = self.id_data
-        weights_np = np.zeros(len(obj.data.vertices), dtype=np.float32)
-        vg_index = -1
-        if key not in obj.vertex_groups:
-            return weights_np
-        else:
-            vg_index = obj.vertex_groups[key].index
-
-        for i, v in enumerate(obj.data.vertices):
-            for g in v.groups:
-                if g.group == vg_index:
-                    weights_np[i] = g.weight
-                    break
-        self._store_weight_cache(key, weights_np)
-        return weights_np
+        return self.vertex_group_weights(key)[key]
 
     def set_vertex_group_weight(self, group_name, weights_np):
         obj = self.id_data
@@ -220,7 +201,6 @@ class ObjectSimulationProperties(PropertyGroup):
             if value == 0.0:
                 continue
             vg.add(np.flatnonzero(weights_np == value).tolist(), float(value), 'REPLACE')
-        self._store_weight_cache(group_name, weights_np)
 
     def init_simulation(self, obj):
         if not obj or obj.type != 'MESH' or not self.is_pattern_mesh:

@@ -26,8 +26,8 @@ def read(pattern, project=None):
     p = addr.pattern_or_refuse(tree, pattern)
     row = mesh._read(tree, p, [], "LOCAL")
     props = p.mesh_object.qmyi_simulation_props
-    row.update(fixed=props.get_vertex_group_weight(props.fix_pin_group_name).copy(),
-               attached=props.get_vertex_group_weight(props.attach_pin_group_name).copy())
+    groups = props.vertex_group_weights(props.fix_pin_group_name, props.attach_pin_group_name)
+    row.update(fixed=groups[props.fix_pin_group_name], attached=groups[props.attach_pin_group_name])
     return row
 
 

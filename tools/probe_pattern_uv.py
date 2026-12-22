@@ -410,9 +410,16 @@ def main():
           "a plain mesh passed the poll")
 
     # 7. one mapping call, one UV read and one UV write per rebuild
-    scene.qmyi.mesh_profile = True
-    text = capture_stderr(lambda: front.generate_mesh(force=True))
-    scene.qmyi.mesh_profile = False
+    from qmyi.utilities.console import console
+    original_level = console.level
+    original_profile = scene.qmyi.mesh_profile
+    try:
+        console.set_level("debug")
+        scene.qmyi.mesh_profile = True
+        text = capture_stderr(lambda: front.generate_mesh(force=True))
+    finally:
+        scene.qmyi.mesh_profile = original_profile
+        console.set_level(original_level)
     marks = [line for line in text.splitlines() if "[mesh]" in line]
     check("a rebuild still maps in one engine call",
           sum("find_map_weight" in line for line in marks) == 1,

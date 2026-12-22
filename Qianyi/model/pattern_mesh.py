@@ -83,7 +83,7 @@ def read_vertex_uv(mesh, loop_vertex=None):
         return None
     num_vertices = len(mesh.vertices)
     num_loops = len(mesh.loops)
-    if num_vertices == 0 or num_loops == 0 or len(layer.data) != num_loops:
+    if num_vertices == 0 or num_loops == 0 or len(layer.uv) != num_loops:
         return None
     if loop_vertex is None:
         loop_vertex = np.empty(num_loops, dtype=np.int32)
@@ -93,7 +93,7 @@ def read_vertex_uv(mesh, loop_vertex=None):
         if loop_vertex.size != num_loops:
             return None
     loop_uv = np.empty(num_loops * 2, dtype=np.float32)
-    layer.data.foreach_get("uv", loop_uv)
+    layer.uv.foreach_get("vector", loop_uv)
     # numpy: a scatter, not a sort - every loop of a vertex carries that
     # vertex's UV, so the last one written wins and no unique pass is needed.
     uv = np.zeros((num_vertices, 2), dtype=np.float32)
@@ -118,8 +118,8 @@ def write_vertex_uv(mesh, uv, loop_vertex=None) -> None:
     if loop_vertex is None:
         loop_vertex = np.empty(num_loops, dtype=np.int32)
         mesh.loops.foreach_get("vertex_index", loop_vertex)
-    loop_uv = np.ascontiguousarray(np.asarray(uv, dtype=np.float32)[loop_vertex])
-    layer.data.foreach_set("uv", loop_uv.ravel())
+    loop_uv = np.take(np.asarray(uv, dtype=np.float32), loop_vertex, axis=0)
+    layer.uv.foreach_set("vector", loop_uv.ravel())
 
 
 def seed_pattern_uv(pattern, positions, scale=1.0):
@@ -144,13 +144,13 @@ def mirror_pattern_uv(mesh) -> bool:
     instead, or the texture reads flipped after the toggle.
     """
     layer = mesh.uv_layers.get(UV_LAYER_NAME)
-    if layer is None or len(layer.data) == 0:
+    if layer is None or len(layer.uv) == 0:
         return False
-    uv = np.empty(len(layer.data) * 2, dtype=np.float32)
-    layer.data.foreach_get("uv", uv)
+    uv = np.empty(len(layer.uv) * 2, dtype=np.float32)
+    layer.uv.foreach_get("vector", uv)
     uv = uv.reshape(-1, 2)
     uv[:, 0] = -uv[:, 0]
-    layer.data.foreach_set("uv", uv.ravel())
+    layer.uv.foreach_set("vector", uv.ravel())
     return True
 
 
@@ -293,11 +293,10 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
     else:
         mesh = mesh_obj.data
         sim_props = mesh_obj.qmyi_simulation_props
-        for key in (sim_props.fix_pin_group_name, sim_props.attach_pin_group_name):
-            if key in mesh_obj.vertex_groups:
-                weights = sim_props.get_vertex_group_weight(key)
-                if np.any(weights):
-                    pin_groups[key] = weights
+        stamp = time.time()
+        groups = sim_props.vertex_group_weights(sim_props.fix_pin_group_name, sim_props.attach_pin_group_name)
+        pin_groups = {name: weights for name, weights in groups.items() if np.any(weights)}
+        _mark("read pin groups", stamp)
         # What this mesh holds right now is the source of everything carried
         # across the rebuild, so all of it is read before the geometry is
         # cleared - the clear takes the UV layer with it. The positions come

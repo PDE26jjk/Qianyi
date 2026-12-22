@@ -40,6 +40,7 @@ modules = [
     '_2d_sewing_edit',
     '_2d_sewing_reverse',
     '_3d_pick_mesh',
+    '_3d_fold_brush',
     'capture_scene',
 ]
 

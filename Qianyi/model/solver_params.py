@@ -25,12 +25,13 @@ def _backend_features():
         import Qianyi_DP
         available = Qianyi_DP.simulator.get_all_solver()
     except (ImportError, AttributeError, OSError):
-        return (), False
+        return (), False, False
     return (tuple(s for s in ("VBDShared", "NeDO") if s in available),
-            bool(getattr(Qianyi_DP, "__cloth_controls__", 0)))
+            bool(getattr(Qianyi_DP, "__cloth_controls__", 0)),
+            bool(getattr(Qianyi_DP, "__pd_contact_controls__", 0)))
 
 
-EXPERIMENTAL_SOLVERS, CLOTH_CONTROLS = _backend_features()
+EXPERIMENTAL_SOLVERS, CLOTH_CONTROLS, PD_CONTACT_CONTROLS = _backend_features()
 _VBD = "VBDShared" if "VBDShared" in EXPERIMENTAL_SOLVERS else "VBD"
 SOLVERS = ("PDNewton", "XPBD", _VBD, "Explicit") + tuple(
     key for key in EXPERIMENTAL_SOLVERS if key != _VBD)
@@ -130,7 +131,7 @@ if CLOTH_CONTROLS:
         ParameterSpec("pick_strength", "Grab strength", FLOAT, 8., 0., 100., "Protection",
                       "Spring stiffness multiplier. The impulse limit still bounds each step"),
         ParameterSpec("pick_radius_mm", "Grab radius (mm)", FLOAT, 75., 0., 500., "Protection",
-                      "Falloff around the picked triangle on the same pattern. Zero pulls three vertices"),
+                      "Falloff along the cloth surface across closed stitches. Zero pulls three vertices"),
     )
 if "NeDO" in EXPERIMENTAL_SOLVERS:
     EXTRA_PARAMETERS += (
@@ -144,6 +145,21 @@ if "VBDShared" in EXPERIMENTAL_SOLVERS:
     EXTRA_PARAMETERS += (
         ParameterSpec("vbd_linear_sweeps", "Tangent sweeps", INT, 12 if CLOTH_CONTROLS else 6, 0, 32, "Solver",
                       "Zero refreshes forces per color. Positive values reuse one tangent per outer iteration"),
+    )
+
+CONTACT_EXPERIMENTS = ()
+if PD_CONTACT_CONTROLS:
+    CONTACT_EXPERIMENTS = (
+        ParameterSpec("pd_trajectory_margin", "Trajectory margin (m)", FLOAT, -1., -1., 1., "PDNewton",
+                      "Limit corrections outside the predicted segment. Negative uses the query radius"),
+        ParameterSpec("pd_candidate_recovery", "Extra contacts", ENUM, -1, group="PDNewton",
+                      items=_enum((-1, "Auto"), (0, "Off"), (1, "Audit only"),
+                                  (2, "Full recheck"), (3, "Adaptive")),
+                      description="Auto rechecks risky rows for an independent margin. "
+                                  "Rechecks only discrete vertex-face and edge-edge contacts"),
+        ParameterSpec("pd_pressure_predict_h", "Pressure prediction (s)", FLOAT, -1., -1., .05, "PDNewton",
+                      "Warm start 2 only. Cap the pressure term of the initial guess. "
+                      "Negative keeps the full prediction. The pressure load is unchanged"),
     )
 
 PARAMETERS = (
@@ -181,6 +197,7 @@ PARAMETERS = (
     ParameterSpec("friction_radial_blend", "Radial friction blend", FLOAT,
                   FITTING_V1["friction_radial_blend"], 0, .5, "PDNewton"),
     ParameterSpec("warm_start", "Warm start mode", INT, FITTING_V1["warm_start"], 0, 3, "PDNewton"),
+    *CONTACT_EXPERIMENTS,
     ParameterSpec("pd_drag_follow", "Drag follow", FLOAT, .1, 0, 1, "PDNewton"),
 
     ParameterSpec("planar_dat", "Planar-DAT", BOOL, False, group="Protection",
@@ -214,7 +231,7 @@ PARAMETERS = (
     ParameterSpec("strain_stiffen_rate", "Stiffening rate", FLOAT, 2.0, 0.0, 100.0, "Membrane"),
 
     ParameterSpec("query_radius", "Contact query radius (m)", FLOAT, 1e-3, 0.0, 1.0, "Contact",
-                  "Extra search margin per surface and limit on corrections away from the predicted path. "
+                  "Extra candidate search margin. Also sets the default trajectory margin. "
                   "Contact thickness is set by the fabric"),
     ParameterSpec("vf_force_k", "Vertex-face stiffness", FLOAT, 0.42, 0.0, 1e6, "Contact"),
     ParameterSpec("ee_force_k", "Edge-edge stiffness", FLOAT, 0.23, 0.0, 1e6, "Contact"),
@@ -265,6 +282,13 @@ class CustomParameter(PropertyGroup):
 
 class SolverParams(PropertyGroup):
     """The solver name plus one typed property per engine parameter."""
+
+    brush_mode: EnumProperty(name="Fold", default="RAISE",
+        items=[("RAISE", "Raise", "Pull towards the visible side"),
+               ("DENT", "Dent", "Press away from the visible side")])
+    brush_radius_mm: FloatProperty(name="Radius (mm)", default=14., min=1., max=150., precision=1)
+    brush_height_mm: FloatProperty(name="Height (mm)", default=12., min=.1, max=60., precision=1,
+        description="Target height along the cloth normal while the stroke is held")
 
     wind_mode: EnumProperty(
         name="Wind source", options=set(), default="OFF",

@@ -20,6 +20,7 @@ _UNITS = {
     "step_h": "s", "gravity": "m/s^2", "max_vel": "m/s", "creep_speed": "m/s",
     "velocity_damping": "1/s", "creep_damping": "1/s", "pd_regularization_speed": "m/s",
     "base_spring_stiffness": "N/m", "query_radius": "m", "sewing_snap_dist": "m",
+    "pd_trajectory_margin": "m", "pd_pressure_predict_h": "s",
     "sewing_snap_max_dist": "m", "dat_relaxation": "ratio",
     "pick_omega": "rad/s", "pick_damping": "ratio", "pick_max_dv": "m/s",
     "pick_strength": "ratio", "pick_radius_mm": "mm",
@@ -166,6 +167,10 @@ class Settings:
         # The extension retains keys omitted by non-PD solver configurations.
         numeric.setdefault("planar_dat", 0.)
         numeric.setdefault("pick_spring", 0.)
+        if self.solver in EXPERIMENTAL_SOLVERS:
+            for key in ("pd_trajectory_margin", "pd_candidate_recovery", "pd_pressure_predict_h"):
+                if key in _SPECS:
+                    numeric.setdefault(key, -1.)
         if self.solver in EXPERIMENTAL_SOLVERS and CLOTH_CONTROLS:
             # Do not inherit a previous solver's Jacobi selection or graph options.
             numeric.update(linear_solver_type=0., pcg_levels=0., pd_correction_extrapolation=0.)

@@ -2,9 +2,11 @@ import bpy
 from bpy.utils import register_tool, unregister_tool
 
 from .pick_mesh import VIEW3D_T_qmyi_pick_mesh
+from .fold_brush import VIEW3D_T_qmyi_fold_brush
 
 tools = (
     (VIEW3D_T_qmyi_pick_mesh, {"separator": True, "group": False}),
+    (VIEW3D_T_qmyi_fold_brush, {"after": {VIEW3D_T_qmyi_pick_mesh.bl_idname}}),
 )
 
 

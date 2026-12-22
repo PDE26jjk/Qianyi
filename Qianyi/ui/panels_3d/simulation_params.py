@@ -240,6 +240,31 @@ class DisableSavedWindOperator(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class RestoreGrabOperator(bpy.types.Operator):
+    bl_idname = "qmyi.restore_grab"
+    bl_label = "Spring Grab Settings"
+    bl_description = "Restore the default spring controls for the next simulation"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        from ...simulation.simulation_manager import simulation_manager
+        return (CLOTH_CONTROLS and not simulation_manager.running and
+                context.scene.qmyi.solver.solver_name in PROTECTED_SOLVERS)
+
+    def execute(self, context):
+        from ...qyapi import sim, QyapiError
+        from ...model.solver_params import PARAMETERS
+        keys = {"pick_strength", "pick_radius_mm", "pick_omega", "pick_damping", "pick_max_dv"}
+        values = {spec.name: spec.default for spec in PARAMETERS if spec.name in keys}
+        try:
+            sim.configure(parameters=values)
+        except QyapiError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 class ContactPresetOperator(bpy.types.Operator):
     bl_idname = "qmyi.contact_preset"
     bl_label = "Apply Contact Preset"
@@ -323,9 +348,11 @@ def draw_contact(layout, context):
     switches.prop(solver, "planar_dat")
     switches.prop(solver, "pick_spring")
     if CLOTH_CONTROLS and solver.pick_spring:
-        switches.prop(solver, "pick_strength")
-        switches.prop(solver, "pick_radius_mm")
-        switches.prop(solver, "pick_max_dv")
+        switches.operator("qmyi.restore_grab", text="Reset Grab", icon='LOOP_BACK')
+        from ...model.solver_params import PARAMETERS
+        for spec in PARAMETERS:
+            if spec.name in {"pick_strength", "pick_radius_mm", "pick_max_dv"}:
+                _control(switches, solver, spec)
         if solver.pick_max_dv < 4.0:
             layout.label(text="Low impulse limit can weaken the grab", icon='INFO')
         if manager.running:
@@ -451,6 +478,7 @@ classes = (
     ApplySolverParametersOperator,
     DisableSavedWindOperator,
     FittingPresetOperator,
+    RestoreGrabOperator,
     ContactPresetOperator,
     ContactInspectOperator,
     ContactMemoryOperator,

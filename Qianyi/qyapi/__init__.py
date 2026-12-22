@@ -478,6 +478,8 @@ sim.step eagerly updates Blender. data.simulation.advance(run_id, duration_s=...
 defer=True) updates only the solver. Supply targets as participant rows plus local
 vertices in metres. Move the collider for attached vertices, the panel for
 fixed pins. data.simulation.read reads the solver, while sim.read reads Blender.
+Use measure_fixed=True with advance to report endpoint drift of direct pins in
+world mm. The final readback can be reused for writeback, including after defer.
 Call data.simulation.sync(run_id) to write back or discard(run_id) to abandon.
 Use sim.inspect for a JSON summary after sync, data.diagnostics.inspect for indices.
 Use data.diagnostics.inspect_fixed_motion(run_id, samples) to flag fixed faces

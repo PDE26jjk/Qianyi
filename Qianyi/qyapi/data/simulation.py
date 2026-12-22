@@ -50,6 +50,10 @@ def read(run_id, fields=("vertices",)):
     return result
 
 
+def _direct_pins(item):
+    return (item["fixed_vertices"] > .01) & (item["attached_vertices"] <= .01)
+
+
 def _motion(targets):
     table = sim._session.prepared_summary["participants"]
     plans = {}
@@ -64,8 +68,7 @@ def _motion(targets):
                 or entry["object"] != target.get("object")):
             raise QyapiError("Motion topology or owner changed",code="MESH_SIGNATURE_MISMATCH")
         item = sim.simulation_manager.simulated_objects[i]
-        if entry["role"] == "cloth" and not np.any((item["fixed_vertices"] > .01)
-                                                   & (item["attached_vertices"] <= .01)):
+        if entry["role"] == "cloth" and not np.any(_direct_pins(item)):
             raise QyapiError("Direct targets require fixed pins. Move the collider for attachments.",
                              entity=entry["object"])
         end = _number_array(target["vertices"], (entry["vertex_count"],3), "target").astype(np.float32)
@@ -89,10 +92,47 @@ def set_wind(run_id, wind=None, **fields):
     return dict(run_id=run_id, next_sample=sample.report(), configuration_id=block.identifier)
 
 
+def _positions(engine):
+    vertices = engine.get_simulation_data().reshape(-1, 3).copy()
+    if not np.isfinite(vertices).all():
+        raise QyapiError("Solver returned nonfinite positions", code="SOLVER_FAILED")
+    return vertices
+
+
+def _fixed_drift(vertices):
+    """Compare the final cloth sample with commanded positions, in world mm."""
+    session = sim._session
+    manager = sim.simulation_manager
+    count, maximum, worst = 0, None, None
+    for row in session.prepared_summary["participants"]:
+        if row["role"] != "cloth":
+            continue
+        i = row["index"]
+        item = manager.simulated_objects[i]
+        ids = np.flatnonzero(_direct_pins(item))
+        if not len(ids):
+            continue
+        count += len(ids)
+        target = session.targets.get(i, item["vertices_sim"].reshape(-1, 3))
+        actual = vertices[row["vertex_offset"] + ids].astype(np.float64)
+        # The translation cancels for a displacement. Preserve scale and reflection.
+        basis = np.asarray(manager.world_matrixs[i], dtype=np.float64)[:3, :3]
+        offset = ((actual - target[ids]) @ basis.T) * 1000.
+        distances = np.linalg.norm(offset, axis=1)
+        j = int(np.argmax(distances))
+        if maximum is None or distances[j] > maximum:
+            maximum = float(distances[j])
+            worst = {"object": row["object"], "index": i, "vertex": int(ids[j]),
+                     "offset_mm": offset[j].tolist()}
+    return {"fixed_vertices": count, "max_mm": maximum, "worst": worst}
+
+
 def advance(run_id, *, substeps=None, duration_s=None, targets=(), sample_every=None,
-            defer=False, max_steps=10000):
-    """Advance by count or seconds, with optional target rows, solver sampling and deferred writeback."""
+            defer=False, max_steps=10000, measure_fixed=False):
+    """Advance by count or seconds. measure_fixed reports endpoint drift of direct cloth pins in mm."""
     sim._check_run(run_id)
+    if not isinstance(measure_fixed, bool):
+        raise QyapiError("measure_fixed must be a boolean")
     session = sim._session
     if (substeps is None) == (duration_s is None):
         raise QyapiError("Specify either substeps or duration_s")
@@ -113,6 +153,7 @@ def advance(run_id, *, substeps=None, duration_s=None, targets=(), sample_every=
     sim._update_wind(engine)
     manager = sim.simulation_manager
     session.mode = sim.MODE_STEPPING
+    session.pending_vertices = None
     start = time.perf_counter()
     samples = []
     try:
@@ -123,21 +164,33 @@ def advance(run_id, *, substeps=None, duration_s=None, targets=(), sample_every=
             sim._substep(manager,engine,dt)
             session.substeps += 1
             if sample_every and (i % sample_every == 0 or i==substeps):
-                samples.append({"step":session.substeps,"vertices":engine.get_simulation_data().reshape(-1,3).copy()})
+                samples.append({"step": session.substeps, "vertices": _positions(engine)})
         session.targets.update({i:end for i,(_,end) in plans.items()})
         session.unsynced = True
         session.mode = sim.MODE_PREPARED
+        # A sampling request always includes the endpoint. Never expose the
+        # deferred writeback buffer to a caller that can edit its own sample.
+        if samples:
+            last = samples[-1]["vertices"]
+            session.pending_vertices = last.copy() if defer else last
+        elif measure_fixed:
+            session.pending_vertices = _positions(engine)
+        if measure_fixed:
+            drift = _fixed_drift(session.pending_vertices)
         if not defer:
             sync(run_id)
     except Exception as exc:
         session.mode = sim.MODE_FAILED
         session.prepared = session.unsynced = False
+        session.pending_vertices = None
         session.last_error = str(exc)
-        raise QyapiError(str(exc),code="SOLVER_FAILED",hint="Call sim.prepare() again.") from exc
+        raise QyapiError(str(exc), code="SOLVER_FAILED", hint="Call sim.prepare() again.",
+                         **sim._failure_context()) from exc
     elapsed = time.perf_counter()-start
     session.wall_time += elapsed
     manager.record_frame(dt*substeps,elapsed)
     return {"run_id":run_id,"substeps":substeps,"total_substeps":session.substeps,
+            **({"fixed_drift": drift} if measure_fixed else {}),
             "targets":{i:value.copy() for i,value in session.targets.items() if i in plans},
             "duration_s":dt*substeps,"step_h_s":dt,"wall_time_s":elapsed,
             "stop_reason":"completed","samples":samples,"unsynced":session.unsynced,
@@ -148,11 +201,12 @@ def sync(run_id):
     """Apply the latest local solver positions to the current Blender meshes once."""
     sim._check_run(run_id)
     if sim._session.unsynced:
-        vertices = sim._bound_engine().get_simulation_data().reshape(-1).copy()
-        if not np.isfinite(vertices).all():
-            raise QyapiError("Solver returned nonfinite positions",code="SOLVER_FAILED")
-        sim.simulation_manager.apply_simulation_data(vertices)
+        vertices = sim._session.pending_vertices
+        if vertices is None:
+            vertices = _positions(sim._bound_engine())
+        sim.simulation_manager.apply_simulation_data(vertices.reshape(-1))
         sim._session.unsynced = False
+        sim._session.pending_vertices = None
     return sim.status()
 
 

@@ -22,7 +22,7 @@ class _DrivenSurface:
         if row["role"] == "cloth":
             # Use the effective mask (including frozen panels). Attached
             # vertices follow a surface and are not direct position targets.
-            fixed = (item["fixed_vertices"] > .01) & (item["attached_vertices"] <= .01)
+            fixed = simulation._direct_pins(item)
             self.face_ids = np.flatnonzero(fixed[faces].all(axis=1))
             self.used, local = np.unique(faces[self.face_ids], return_inverse=True)
             self.faces = local.reshape(-1, 3)
@@ -168,7 +168,7 @@ def _pin_drift(panel, xyz):
             continue
         i = info["index"]
         item = sim.simulation_manager.simulated_objects[i]
-        fixed = np.flatnonzero((item["fixed_vertices"] > .01) & (item["attached_vertices"] <= .01))
+        fixed = np.flatnonzero(simulation._direct_pins(item))
         if not len(fixed):
             return None
         target = session.targets.get(i,item["vertices_sim"].reshape(-1,3))[fixed]
@@ -211,6 +211,7 @@ def inspect(project=None, *, adjacency="welded", intersections=True):
                "substeps":sim.status()["substeps"],"adjacency":adjacency,"panels":names,
                "nonfinite":len(bad),"self_pairs":None,"collider_pairs":None,
                "max_gap_mm":None,"max_fixed_drift_mm":None,"strain_p99":None,
+               "worst_strain":None,"worst_gap":None,
                "closure":None,"regions":[]}
     details = {"summary":summary, "owners":weld["owners"],"face_offsets":face_offsets,
                "vertex_offsets":starts,"nonfinite_indices":bad,"panels":[],"seams":[],
@@ -218,7 +219,7 @@ def inspect(project=None, *, adjacency="welded", intersections=True):
     if bad.size:
         return details
     by_id = {}
-    strains, gaps, drift = [], [], []
+    strains, drift = [], []
     for p in panels:  # Variable topology per panel.
         x, e, xy = p["vertices"],p["edges"],p["material_xy"]
         by_id[p["owner"]["id"]] = x
@@ -228,6 +229,15 @@ def inspect(project=None, *, adjacency="welded", intersections=True):
         valid = rest>0
         strain = np.divide(span,rest,out=np.full_like(span,np.nan),where=valid)-1
         strains.append(strain[valid])
+        if valid.any():
+            i = int(np.argmax(np.where(valid, np.abs(strain), -1.)))
+            peak = summary["worst_strain"]
+            if peak is None or abs(strain[i]) > abs(peak["strain"]):
+                summary["worst_strain"] = {
+                    "owner": p["owner"], "name": p["name"], "mesh_signature": p["mesh_signature"],
+                    "edge": i, "vertices": e[i].tolist(), "strain": float(strain[i]),
+                    "rest_mm": float(rest[i]), "length_mm": float(span[i]),
+                }
         pins = _pin_drift(p,x) if bound else None
         if pins is not None:
             drift.append(pins["drift_mm"].max())
@@ -240,10 +250,18 @@ def inspect(project=None, *, adjacency="welded", intersections=True):
         gap = np.linalg.norm(x-y,axis=1)*1000
         details["seams"].append({"ref":row["ref"],"pairs":row["pairs"],"gap_mm":gap})
         if len(gap):
-            gaps.append(float(gap.max()))
+            i = int(np.argmax(gap))
+            if summary["max_gap_mm"] is None or gap[i] > summary["max_gap_mm"]:
+                summary["max_gap_mm"] = float(gap[i])
+                peak = {"ref": row["ref"], "index": row["index"], "pair_index": i,
+                        "gap_mm": float(gap[i])}
+                for side, vertex in zip(("a", "b"), row["pairs"][i]):
+                    part = row[side]
+                    peak[side] = {"name": part["name"], "owner": part["owner"],
+                                  "mesh_signature": part["mesh_signature"], "vertex": int(vertex)}
+                summary["worst_gap"] = peak
     strain = np.concatenate(strains)
     summary.update(strain_p99=float(np.percentile(abs(strain),99)) if len(strain) else None,
-                   max_gap_mm=max(gaps,default=None),
                    max_fixed_drift_mm=float(max(drift)) if drift else None,
                    closure=_closure(xyz,faces,weld["representatives"]))
     if intersections:

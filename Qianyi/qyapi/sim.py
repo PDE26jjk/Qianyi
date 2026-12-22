@@ -20,6 +20,7 @@ from __future__ import annotations
 import time
 import uuid
 import hashlib
+from copy import deepcopy
 
 import bpy
 import numpy as np
@@ -49,9 +50,11 @@ class _Session:
         self.wall_time = 0.0
         self.step_h = None
         self.last_error = None
+        self.failed_contact = None
         self.prepared_summary = None
         self.run_id = None
         self.unsynced = False
+        self.pending_vertices = None
         self.targets = {}
         self.binding = None
         self.settings = None
@@ -193,7 +196,9 @@ def check_intersections(*, scene=False):
 
 
 def contact_status():
-    """Return the latest Planar-DAT clip count and blocked state."""
+    """Return the last contact report, including a rejected run's bound feature names."""
+    if not simulation_manager.running and _session.mode == MODE_FAILED and _session.failed_contact:
+        return deepcopy(_session.failed_contact)
     return _contact_query("contact_status")
 
 
@@ -475,7 +480,6 @@ def prepare(solver=None, parameters=None, step_h=None, *, preset=None, wind=None
                    apply_on_start=bool(_solver_panel().apply_on_start))
     _session.step_h = step_h
     _session.last_error = None
-    from copy import deepcopy
     _session.prepared_summary = deepcopy(summary)
     summary["undo_step"] = bool(_end_write(f"prepare simulation ({solver})"))
     return summary
@@ -522,7 +526,55 @@ def _payload_summary(manager, solver, values, solver_source, parameters_source, 
     }
 
 
-def _substep(manager, engine, step_h):
+def _failed_contact(engine, update):
+    """Resolve one native failure against this run's frozen index table only."""
+    try:
+        report = dict(engine.contact_status())
+        if not report.get("blocked") or not report.get("obstruction"):
+            return None
+        cause = dict(report["obstruction"])
+        table = _session.prepared_summary["participants"]
+        vertices = cause.get("vertices", ())
+        split = {"VF": 1, "EE": 2}.get(cause.get("pair"), 0)
+        features = []
+        for side, indices in (("a", vertices[:split]), ("b", vertices[split:])):
+            index = cause.get("object_" + side)
+            if index is None:
+                continue
+            if not 0 <= index < len(table):
+                return None
+            row = table[index]
+            item = {key: row[key] for key in ("index", "object", "role", "owner", "mesh_signature")}
+            if indices:
+                local = [v - row["vertex_offset"] for v in indices]
+                if not all(0 <= v < row["vertex_count"] for v in local):
+                    return None
+                item["vertices"] = local
+                if cause.get("driver") in indices:
+                    item["driver"] = cause["driver"] - row["vertex_offset"]
+            else:
+                key = "edge" if side == "a" and "edge" in cause else "face"
+                field = "edge" if key == "edge" else "triangle"
+                local = cause[key] - row[field + "_offset"]
+                if not 0 <= local < row[field + "_count"]:
+                    return None
+                item[key] = local
+            features.append(item)
+        cause.update(run_id=_session.run_id, update=update, features=features)
+        return dict(report, source="run", obstruction=cause)
+    except Exception:
+        # A legacy or unavailable diagnostic must never hide the solve error.
+        return None
+
+
+def _failure_context():
+    if not _session.failed_contact:
+        return {}
+    cause = deepcopy(_session.failed_contact["obstruction"])
+    return {"entity": cause, "affected": list(dict.fromkeys(f["object"] for f in cause["features"]))}
+
+
+def _substep(manager, engine, step_h, *, offset=0):
     """One engine update: the world matrices, then the step."""
     # Loop over the payload entries: one matrix comparison per object, which is
     # a per-object RNA read.
@@ -531,7 +583,11 @@ def _substep(manager, engine, step_h):
         if matrix != manager.world_matrixs[index]:
             manager.world_matrixs[index] = matrix.copy()
             engine.update_world_matrix(index, manager.world_matrixs[index])
-    engine.update(step_h)
+    try:
+        engine.update(step_h)
+    except Exception:
+        _session.failed_contact = _failed_contact(engine, _session.substeps + offset + 1)
+        raise
 
 
 def _engine_statistics(engine):
@@ -594,7 +650,7 @@ def step(frames=1, dt=None):
         # Loop over substeps: each one is an engine call, which is inherently
         # sequential and cannot be expressed as one array operation.
         for _index in range(frames):
-            _substep(manager, engine, step_h)
+            _substep(manager, engine, step_h, offset=_index)
         vertices = np.asarray(engine.get_simulation_data()).reshape(-1).copy()
         colors = None
         try:
@@ -611,7 +667,8 @@ def step(frames=1, dt=None):
         raise QyapiError(
             f"the engine failed during a step: {_session.last_error}",
             ("the session is no longer stepping",
-             "call qyapi.sim.prepare() before running again")) from error
+             "call qyapi.sim.prepare() before running again"),
+            code="SOLVER_FAILED", **_failure_context()) from error
 
     elapsed = time.perf_counter() - start
     manager.record_frame(step_h * frames, elapsed)

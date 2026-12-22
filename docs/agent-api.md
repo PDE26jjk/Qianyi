@@ -48,9 +48,9 @@ listed below.
 | `data.sewing` | `read`, `read_many` and `weld_map`. Owner order and offsets in the weld map are project-local. |
 | `data.constraints` | `read` and `set_weights` expose dense arrays or sparse updates with indices and weights in [0,1]. |
 | `data.mapping` | `build` returns a reusable correspondence and `apply` transfers a vertex field or pin mask. |
-| `data.simulation` | `register_collider`, `advance`, `read`, `sync` and `discard` use run-specific bindings. |
+| `data.simulation` | `register_collider`, `advance`, `read`, `sync` and `discard` use run-specific bindings. Pass `measure_fixed=True` to `advance` for the commanded-versus-actual endpoint error of direct cloth pins in world mm. |
 | `data.diagnostics.inspect_fixed_motion` | Check supplied collider and fixed-panel targets for face intersections without advancing a prepared run. See the [fitting guide](agent-fitting.md#check-fixed-faces-before-playback). |
-| `sim.inspect` and `data.diagnostics.inspect` | The former returns a summary. The latter adds local and concatenated indices for inspection. |
+| `sim.inspect` and `data.diagnostics.inspect` | The summary includes `worst_strain` and `worst_gap` with local indices and mesh signatures. Detailed results add per-panel arrays and concatenated indices. See [fitting diagnostics](agent-fitting.md). |
 
 Use `capabilities()` to enumerate live signatures and installed backend fields,
 or `help("data.mesh.read")` for one operation. High-level calls keep JSON results.
@@ -453,7 +453,7 @@ generator into the project with `generators.create()`.
 | `qyapi.sim.read(patterns=None)` | one pattern name or a list | `{"objects": [{name, object, vertex_count, local, world, non_finite}]}` |
 | `qyapi.sim.reset()` | - | how many objects went back to the rest pose |
 | `qyapi.sim.check_intersections(*, scene=False)` | optional scene snapshot | source, clear flag, edge–face hits, degenerate count and first conflicting objects |
-| `qyapi.sim.contact_status()` | loaded simulation | clipping counters, minimum travel fraction and blocked state |
+| `qyapi.sim.contact_status()` | loaded simulation | clipping counters, minimum travel fraction, blocked state and an optional obstruction |
 | `qyapi.sim.memory_usage()` | loaded simulation | tracked device buffer capacities and shares by subsystem |
 
 The intended sequence is `prepare()` once, then `step()` as often as needed,
@@ -501,6 +501,24 @@ else:
   again. For existing crossings, try Free or reposition the panels first.
   A clipped step can still advance. Check `limited_steps` and the latest
   `min_fraction` when diagnosing slow movement.
+- On a blocked scripted update, newer engines also provide one example under
+  `sim.contact_status()["obstruction"]`. The same dictionary is available
+  as `QyapiError.entity` on `sim.step` or `data.simulation.advance`.
+  Check for its presence when supporting older extensions. `run_id` identifies
+  the failed run. `update` counts attempted engine updates from one in this
+  run, and `substep` counts from zero within the failing update. These
+  counters are independent of Blender's animation frames.
+- The obstruction's `features` map the native global indices to objects and
+  local indices from the original participant table. Each entry includes
+  `object`, `index`, `role`, `owner` and `mesh_signature`. Use `vertices` for
+  a point–face or edge–edge pair, or `edge` and `face` for a static hit.
+  A driven vertex is marked with `driver` in the corresponding feature.
+  Check the signature before using these indices on a new mesh.
+- A `collider_limit` includes the attempted closing component in metres
+  (`projected_travel_m`) and the permitted `fraction` for that constraint.
+  A `no_separator` or `seam_sweep` means motion could not be certified.
+  A blocked step can have a clear rollback pose. The example can vary
+  between runs when multiple constraints fail. A new prepare clears it.
 - **Refresh GPU Memory** reports tracked buffer capacities in MiB. Each
   fraction uses `total_bytes` from the same sample, excluding driver overhead
   and unrelated Blender allocations.

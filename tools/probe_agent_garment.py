@@ -344,7 +344,43 @@ def diagnostics():
         strains.extend(abs(np.linalg.norm(x[a]-x[b],axis=1)/np.linalg.norm(y[a]-y[b],axis=1)-1))
     np.testing.assert_allclose(data["summary"]["max_gap_mm"],max(gaps),atol=.0001)
     np.testing.assert_allclose(data["summary"]["strain_p99"],np.percentile(strains,99),atol=1e-6)
+    peak = data["summary"]["worst_strain"]
+    panel = next(p for p in panels if p["owner"] == peak["owner"])
+    assert panel["name"] == peak["name"] and panel["mesh_signature"] == peak["mesh_signature"]
+    np.testing.assert_array_equal(panel["edges"][peak["edge"]], peak["vertices"])
+    np.testing.assert_allclose(abs(peak["strain"]), max(strains), atol=1.e-5)
+    np.testing.assert_allclose(peak["length_mm"] / peak["rest_mm"] - 1., peak["strain"], atol=1.e-6)
+    gap = data["summary"]["worst_gap"]
+    seam = api.data.sewing.read(gap["ref"])
+    assert seam["index"] == gap["index"]
+    for side, index in zip(("a", "b"), seam["pairs"][gap["pair_index"]]):
+        assert gap[side]["vertex"] == index
+        for key in ("owner", "name", "mesh_signature"):
+            assert gap[side][key] == seam[side][key]
+    np.testing.assert_allclose(gap["gap_mm"], max(gaps), atol=.0001)
+    json.dumps(data["summary"], allow_nan=False)
     print("Geometry diagnostics passed",flush=True)
+
+
+def isolated_outlier():
+    api.projects.create("Outlier")
+    api.patterns.create([[0, 0], [400, 0], [400, 400], [0, 400]],
+                        name="Swatch", granularity_mm=12)
+    mesh = api.data.mesh
+    mesh.rebuild()
+    row = mesh.read("Swatch", ["material_xy"], space="WORLD")
+    xy = row["material_xy"]
+    point = int(np.argmin(np.linalg.norm(xy - xy.mean(axis=0), axis=1)))
+    xyz = np.column_stack((xy * .001, np.zeros(len(xy))))
+    xyz[point, 2] = .12
+    mesh.write(row, matrix_world=np.eye(4), vertices=xyz)
+    info = api.sim.inspect(intersections=False)
+    assert info["worst_gap"] is None and info["max_gap_mm"] is None
+    assert info["strain_p99"] < .001
+    peak = info["worst_strain"]
+    assert peak["name"] == "Swatch" and point in peak["vertices"]
+    assert peak["strain"] > 3. and peak["length_mm"] >= 120.
+    print("Isolated edge spike", info["strain_p99"], peak, flush=True)
 
 
 project = fixture.build_fixture()
@@ -356,3 +392,4 @@ identities(project)
 motion()
 exchange()
 editing()
+isolated_outlier()

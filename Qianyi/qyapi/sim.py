@@ -146,7 +146,7 @@ def presets():
     return settings.presets()
 
 
-def _contact_query(method, *, scene=False):
+def _contact_query(method, *, scene=False, highlight=False):
     """Use the bound run, or inspect an idle scene without stepping or creating shape keys."""
     import Qianyi_DP
     from ..simulation.simulation_manager import build_scene_payload
@@ -166,13 +166,25 @@ def _contact_query(method, *, scene=False):
             elif method == "check_intersections":
                 _require_synced()
                 source = "scene"
-                entries, sewings = build_scene_payload(ensure_shape_keys=False, inspection=True)
+                try:
+                    entries, sewings = build_scene_payload(ensure_shape_keys=False, inspection=True)
+                except ValueError as exc:
+                    if "different sample counts" in str(exc):
+                        raise QyapiError("Rebuild All in Patterns before checking intersections. "
+                                         f"Stitch samples do not match: {exc}",
+                                         code="REBUILD_REQUIRED") from exc
+                    raise
                 if not entries or entries[0]["object_type"] != 0:
                     raise QyapiError("No participating cloth mesh.")
                 snapshot = {"mesh_list": entries, "sewings": sewings}
             elif manager.simulator is None:
                 raise QyapiError("Prepare a simulation first.")
-        if snapshot is not None:
+        if highlight and getattr(Qianyi_DP, "__cloth_controls__", 0):
+            result = dict(engine.inspect_meshes(snapshot, mark=True) if snapshot is not None
+                          else engine.check_intersections(mark=True))
+            from ..utilities.contact_marks import paint
+            paint(entries, result, result.pop("marked_vertices"))
+        elif snapshot is not None:
             result = dict(engine.inspect_meshes(snapshot))
         else:
             result = dict(getattr(engine, method)())
@@ -188,11 +200,11 @@ def _contact_query(method, *, scene=False):
         raise QyapiError(str(error), code="SOLVER_FAILED") from error
 
 
-def check_intersections(*, scene=False):
+def check_intersections(*, scene=False, _highlight=False):
     """Check the run, or the current scene if idle. Force a scene snapshot with scene=True."""
     if scene and simulation_manager.running:
         raise QyapiError("Stop live simulation before requesting a scene snapshot.")
-    return _contact_query("check_intersections", scene=scene)
+    return _contact_query("check_intersections", scene=scene, highlight=_highlight)
 
 
 def contact_status():
@@ -348,7 +360,7 @@ def configure(*, solver=None, parameters=None, step_h=None, preset=None, run_id=
                          preset=preset, wind=wind, editing=True)
         binding = block.wind if block.wind and block.wind.origin == "caller" else None
         fields = {k: v for k, v in block.values.items() if block.origins[k] in ("caller", "preset")}
-        if preset is not None:
+        if preset is not None or solver is not None:
             solver = block.solver
     if binding is not None:
         _sample_wind(block)
@@ -585,6 +597,9 @@ def _substep(manager, engine, step_h, *, offset=0):
             engine.update_world_matrix(index, manager.world_matrixs[index])
     try:
         engine.update(step_h)
+        if manager.contact_check and "_colors" in manager.contact_check:
+            manager.contact_check.pop("_colors", None)
+            manager.contact_check.pop("_transforms", None)
     except Exception:
         _session.failed_contact = _failed_contact(engine, _session.substeps + offset + 1)
         raise

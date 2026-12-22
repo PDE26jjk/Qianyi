@@ -7,6 +7,9 @@ from ..utilities.node_tree import get_active_node_tree
 def _has_any_debug_colors():
     """Whether the engine has applied a frame to any mesh in the scene."""
     from ..simulation.simulation_manager import simulation_manager
+    if (bpy.context.scene.qmyi.pattern_display_mode == 'DEBUG'
+            and (simulation_manager.contact_check or {}).get('_colors')):
+        return True
     for obj in bpy.data.objects:
         if obj.type == 'MESH' and simulation_manager.has_simulation_frame(obj):
             return True

@@ -243,6 +243,11 @@ class MeshRenderer:
         marks). ``STRESS`` is strain derived from the rest and simulated vertex
         sets, because the engine does not report a per-vertex stress yet.
         """
+        if mode == 'DEBUG':
+            from ..utilities.contact_marks import snapshot
+            colors = snapshot(self.obj)
+            if colors is not None:
+                return colors, (mode, 'inspection', id(colors))
         if not mesh_has_simulation_frame(self.obj):
             return None
         cache_key = (mode, self._frame_key())

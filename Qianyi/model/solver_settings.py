@@ -9,6 +9,7 @@ import struct
 
 from . import wind as airflow
 from .solver_params import BOOL, ENUM, FLOAT, INT, PARAMETERS, SOLVERS, FITTING_V1
+from .solver_params import EXPERIMENTAL_SOLVERS, PROTECTED_SOLVERS, CLOTH_CONTROLS
 
 _SPECS = {s.name: s for s in PARAMETERS}
 _PD_ONLY = {s.name for s in PARAMETERS if s.group in ("PDNewton", "Wind", "Protection")} | {
@@ -21,6 +22,7 @@ _UNITS = {
     "base_spring_stiffness": "N/m", "query_radius": "m", "sewing_snap_dist": "m",
     "sewing_snap_max_dist": "m", "dat_relaxation": "ratio",
     "pick_omega": "rad/s", "pick_damping": "ratio", "pick_max_dv": "m/s",
+    "pick_strength": "ratio", "pick_radius_mm": "mm",
     "wind_x": "m/s", "wind_y": "m/s", "wind_z": "m/s", "wind_gust": "ratio",
     "wind_gust_frequency": "Hz", "wind_turbulence": "m/s", "wind_turbulence_scale": "1/m",
     "wind_turbulence_speed": "ratio", "air_density": "kg/m^3", "wind_drag_coefficient": "ratio",
@@ -28,6 +30,25 @@ _UNITS = {
 }
 # QYDP retains custom keys across file loads. Track known submissions conservatively.
 _unverified = set()
+
+
+def _supports(solver, key):
+    if key == "coupled_passes":
+        return solver in EXPERIMENTAL_SOLVERS
+    if CLOTH_CONTROLS and solver in EXPERIMENTAL_SOLVERS and key in {
+            "pd_first_linear_iters", "linear_iters", "pd_step_regularization"}:
+        return True
+    if key in ("nedo_graph", "nedo_carry"):
+        return solver == "NeDO"
+    if key == "vbd_linear_sweeps":
+        return solver == "VBDShared"
+    if key not in _PD_ONLY or solver == "PDNewton":
+        return True
+    return solver in EXPERIMENTAL_SOLVERS and (
+        _SPECS[key].group == "Protection" or key in {
+            "pd_iters", "warm_start", "creep_damping", "creep_speed", "seam_merge_velocity",
+            "friction_radial_blend", "pd_drag_follow",
+        })
 
 
 class SettingError(ValueError):
@@ -48,13 +69,13 @@ def schema():
             minimum=s.minimum if s.kind in (INT, FLOAT) else None,
             maximum=s.maximum if s.kind in (INT, FLOAT) else None,
             choices=[dict(value=int(i), label=name) for i, name, _ in s.items] if s.items else None,
-            solvers=["PDNewton"] if s.name in _PD_ONLY else list(SOLVERS))
+            solvers=[solver for solver in SOLVERS if _supports(solver, s.name)])
     return fields
 
 
 def presets():
     free = dict(planar_dat=False, dat_relaxation=.9, dat_slide_passes=1, pick_spring=False, pick_omega=120.,
-                pick_damping=1., pick_max_dv=2., ef_force_k=1.)
+                pick_damping=1., pick_max_dv=20. if CLOTH_CONTROLS else 2., ef_force_k=1.)
     strict = dict(free, planar_dat=True, dat_slide_passes=3, pick_spring=True, ef_force_k=0.)
     # Each overlay has a separate public settings record.
     return {key: dict(solver="PDNewton", version=1, parameters=values)
@@ -145,6 +166,9 @@ class Settings:
         # The extension retains keys omitted by non-PD solver configurations.
         numeric.setdefault("planar_dat", 0.)
         numeric.setdefault("pick_spring", 0.)
+        if self.solver in EXPERIMENTAL_SOLVERS and CLOTH_CONTROLS:
+            # Do not inherit a previous solver's Jacobi selection or graph options.
+            numeric.update(linear_solver_type=0., pcg_levels=0., pd_correction_extrapolation=0.)
         engine.set_solver(self.solver)
         _unverified.update(self.custom)
         engine.set_parameters(numeric)
@@ -171,9 +195,11 @@ def resolve(panel, solver=None, parameters=None, step_h=None, preset=None, *, wi
     source = "caller" if solver is not None else "preset" if preset else "scene"
     if solver is None:
         solver = "PDNewton" if preset else panel.solver_name
+    if solver == "VBD" and "VBDShared" in EXPERIMENTAL_SOLVERS:
+        solver = "VBDShared"
     if not isinstance(solver, str) or solver not in SOLVERS:
         raise SettingError("solver", f"unknown solver {solver!r}")
-    if preset and solver != "PDNewton":
+    if preset and solver != "PDNewton" and not (preset in ("strict", "free") and solver in PROTECTED_SOLVERS):
         raise SettingError("solver", f"{preset} requires PDNewton")
     if parameters is not None and not isinstance(parameters, dict):
         raise SettingError("parameters", "expected a dictionary")
@@ -191,14 +217,17 @@ def resolve(panel, solver=None, parameters=None, step_h=None, preset=None, *, wi
         overrides["step_h"] = step_h
     if preset == "fitting_v1" and overrides.get("linear_solver_type", 0) != 0:
         raise SettingError("linear_solver_type", "fitting_v1 requires PCG")
-    if solver != "PDNewton" and _PD_ONLY.intersection(overrides):
-        raise SettingError(sorted(_PD_ONLY.intersection(overrides))[0], "requires PDNewton")
+    unsupported = sorted(k for k in overrides if not _supports(solver, k))
+    if unsupported:
+        key = unsupported[0]
+        supported = ", ".join(s for s in SOLVERS if _supports(s, key))
+        raise SettingError(key, f"requires {supported}")
     chosen = presets()[preset]["parameters"] if preset else {}
     custom = _custom(panel, set(overrides).union(chosen) if editing else set())
     values, origins, debug = {}, {}, {}
     for spec in PARAMETERS:  # Each descriptor reads a distinct typed scene property.
         key = spec.name
-        if solver != "PDNewton" and key in _PD_ONLY:
+        if not _supports(solver, key):
             custom.pop(key, None)
             continue
         current = panel.numeric_value(spec)

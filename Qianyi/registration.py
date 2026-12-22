@@ -50,6 +50,7 @@ def refresh_identities_on_load(_dummy=None):
     from .model.model_data import (refresh_all_uuids, register_parent,
                                    restore_renderer_cache)
     from .model.sewing_guard import seam_error
+    from .model.solver_params import EXPERIMENTAL_SOLVERS
 
     global_data.uuid2obj.clear()
     global_data.parent_uuid2obj.clear()
@@ -62,6 +63,11 @@ def refresh_identities_on_load(_dummy=None):
         # session drew says nothing about the one that is open now.
         manager.reset_document()
     for scene in bpy.data.scenes:  # The first hover may run in a read-only context.
+        solver = scene.qmyi.solver
+        # The first experimental build used enum slot 4 for VBDShared.
+        # Slot 2 now selects the current implementation on either build.
+        if "VBDShared" in EXPERIMENTAL_SOLVERS and solver.get("solver_name") == 4:
+            solver.solver_name = "VBDShared"
         scene.qmyi.get_temp_data()
     # Materialize session slots before any read-only drawing or picking callback.
     for obj in tuple(global_data.uuid2obj.values()):  # One restored RNA object per slot.

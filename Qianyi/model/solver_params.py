@@ -19,7 +19,22 @@ from bpy.props import (
 )
 from bpy.types import PropertyGroup
 
-SOLVERS = ("PDNewton", "XPBD", "VBD", "Explicit")
+
+def _backend_features():
+    try:
+        import Qianyi_DP
+        available = Qianyi_DP.simulator.get_all_solver()
+    except (ImportError, AttributeError, OSError):
+        return (), False
+    return (tuple(s for s in ("VBDShared", "NeDO") if s in available),
+            bool(getattr(Qianyi_DP, "__cloth_controls__", 0)))
+
+
+EXPERIMENTAL_SOLVERS, CLOTH_CONTROLS = _backend_features()
+_VBD = "VBDShared" if "VBDShared" in EXPERIMENTAL_SOLVERS else "VBD"
+SOLVERS = ("PDNewton", "XPBD", _VBD, "Explicit") + tuple(
+    key for key in EXPERIMENTAL_SOLVERS if key != _VBD)
+PROTECTED_SOLVERS = ("PDNewton",) + EXPERIMENTAL_SOLVERS
 
 FLOAT = "float"
 INT = "int"
@@ -103,6 +118,34 @@ def _wind_object(self, obj):
 
 
 # Order is the panel order; the group name becomes a collapsible sub-panel.
+EXTRA_PARAMETERS = ()
+if CLOTH_CONTROLS and EXPERIMENTAL_SOLVERS:
+    EXTRA_PARAMETERS += (
+        ParameterSpec("coupled_passes", "PDNewton corrections", INT, 0, 0, 12, "Solver",
+                      "Coupled passes after the experimental update. Zero runs the pure optimizer"),
+    )
+GRAB_PARAMETERS = ()
+if CLOTH_CONTROLS:
+    GRAB_PARAMETERS = (
+        ParameterSpec("pick_strength", "Grab strength", FLOAT, 8., 0., 100., "Protection",
+                      "Spring stiffness multiplier. The impulse limit still bounds each step"),
+        ParameterSpec("pick_radius_mm", "Grab radius (mm)", FLOAT, 75., 0., 500., "Protection",
+                      "Falloff around the picked triangle on the same pattern. Zero pulls three vertices"),
+    )
+if "NeDO" in EXPERIMENTAL_SOLVERS:
+    EXTRA_PARAMETERS += (
+        ParameterSpec("nedo_graph", "NeDO graph", ENUM, 3 if CLOTH_CONTROLS else 0, group="Solver",
+                      description="Auto combines coincident stitches at frame-zero activation. Welded also requires strict mode",
+                      items=_enum((0, "Per panel"), (1, "One scale"), (2, "Welded garment")) +
+                            (_enum((3, "Auto")) if CLOTH_CONTROLS else ())),
+        ParameterSpec("nedo_carry", "Carry NeDO history", BOOL, True, group="Solver"),
+    )
+if "VBDShared" in EXPERIMENTAL_SOLVERS:
+    EXTRA_PARAMETERS += (
+        ParameterSpec("vbd_linear_sweeps", "Tangent sweeps", INT, 12 if CLOTH_CONTROLS else 6, 0, 32, "Solver",
+                      "Zero refreshes forces per color. Positive values reuse one tangent per outer iteration"),
+    )
+
 PARAMETERS = (
     ParameterSpec("step_h", "Substep (s)", FLOAT, FITTING_V1["step_h"], 1e-5, 0.05, "Time",
                   "Substep size the simulation manager feeds the engine"),
@@ -110,6 +153,7 @@ PARAMETERS = (
                   "Frame-end Laplacian smoothing passes (anti blow-up)"),
 
     ParameterSpec("pd_iters", "Outer iterations", INT, 5, 1, 100, "Solver"),
+    *EXTRA_PARAMETERS,
     ParameterSpec("pd_first_linear_iters", "First PCG iterations", INT,
                   FITTING_V1["pd_first_linear_iters"], 0, 256, "Solver",
                   "Zero uses the regular linear budget for the first solve"),
@@ -140,16 +184,18 @@ PARAMETERS = (
     ParameterSpec("pd_drag_follow", "Drag follow", FLOAT, .1, 0, 1, "PDNewton"),
 
     ParameterSpec("planar_dat", "Planar-DAT", BOOL, False, group="Protection",
-                  description="Limit swept surface motion in PDNewton. Requires a separated start"),
+                  description="Limit swept surface motion. Requires a separated start"),
     ParameterSpec("dat_relaxation", "Travel fraction", FLOAT, .9, .01, .999, "Protection",
                   "Allowed fraction of travel to each division plane"),
     ParameterSpec("dat_slide_passes", "Sliding passes", INT, 1, 0, 4, "Protection",
                   "Correct closing motion before the final swept safety pass"),
     ParameterSpec("pick_spring", "Spring grab", BOOL, False, group="Protection",
                   description="Use a compliant force instead of moving the grabbed triangle directly"),
+    *GRAB_PARAMETERS,
     ParameterSpec("pick_omega", "Grab frequency (rad/s)", FLOAT, 120., 0., 2000., "Protection"),
     ParameterSpec("pick_damping", "Damping ratio", FLOAT, 1., 0., 5., "Protection"),
-    ParameterSpec("pick_max_dv", "Grab impulse limit (m/s)", FLOAT, 2., .001, 100., "Protection"),
+    ParameterSpec("pick_max_dv", "Grab impulse limit (m/s)", FLOAT, 20. if CLOTH_CONTROLS else 2.,
+                  .001, 100., "Protection"),
 
     ParameterSpec("velocity_damping", "Velocity damping (1/s)", FLOAT, 0.5, 0.0, 100.0, "Damping",
                   "End-of-step velocity floor"),
@@ -167,7 +213,9 @@ PARAMETERS = (
                   "0 disables strain stiffening; 0.05 = 5% strain"),
     ParameterSpec("strain_stiffen_rate", "Stiffening rate", FLOAT, 2.0, 0.0, 100.0, "Membrane"),
 
-    ParameterSpec("query_radius", "Contact query radius (m)", FLOAT, 1e-3, 0.0, 1.0, "Contact"),
+    ParameterSpec("query_radius", "Contact query radius (m)", FLOAT, 1e-3, 0.0, 1.0, "Contact",
+                  "Extra search margin per surface and limit on corrections away from the predicted path. "
+                  "Contact thickness is set by the fabric"),
     ParameterSpec("vf_force_k", "Vertex-face stiffness", FLOAT, 0.42, 0.0, 1e6, "Contact"),
     ParameterSpec("ee_force_k", "Edge-edge stiffness", FLOAT, 0.23, 0.0, 1e6, "Contact"),
     ParameterSpec("ef_force_k", "Edge-face stiffness", FLOAT, 1.0, 0.0, 1e6, "Contact"),
@@ -229,9 +277,12 @@ class SolverParams(PropertyGroup):
     solver_name: EnumProperty(
         name="Solver",
         description="Solver the engine is set to before the next run",
-        items=[(name, name, "", index) for index, name in enumerate(SOLVERS)],
+        items=[(name, {"VBDShared": "VBD (Experimental)", "NeDO": "NeDO (Experimental)"}.get(name, name),
+                "", {"NeDO": 5}.get(name, index)) for index, name in enumerate(SOLVERS)],
         default=SOLVERS[0],
     )
+    show_intersection_report: BoolProperty(name="Last intersection check", default=True, options={'SKIP_SAVE'})
+    show_memory_report: BoolProperty(name="GPU memory details", default=True, options={'SKIP_SAVE'})
     apply_on_start: BoolProperty(
         name="Apply on start",
         description="Send this block to the engine whenever a simulation starts",

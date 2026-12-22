@@ -249,6 +249,7 @@ class SimulationManager:
         self.run_count = 0
         # Blender identifies a timer by the callable's identity.
         self._apply_timer = self._apply_blender_data
+        self._playback_stop = None
 
         # 模拟对象管理
         self.simulated_objects = []  # 所有参与模拟的对象
@@ -665,14 +666,68 @@ class SimulationManager:
              "to keep editing through a crossing, turn off Check Self-Intersection in the Pattern panel"),
         )
 
+    def _pause_failed_playback(self, scene):
+        """Cancel playback outside the depsgraph callback, preserving the failed frame."""
+        if bpy.app.background:
+            return
+        uid = scene.session_uid
+        frame = scene.frame_current
+        subframe = scene.frame_subframe
+        token = self._playback_stop = object()
+
+        def cancel():
+            if self._playback_stop is not token or self.running:
+                return None
+            self._playback_stop = None
+            for window in bpy.context.window_manager.windows:
+                owner = window.scene
+                if owner.session_uid != uid or not window.screen.is_animation_playing:
+                    continue
+                with bpy.context.temp_override(window=window):
+                    if not bpy.ops.screen.animation_cancel.poll():
+                        continue
+                    bpy.ops.screen.animation_cancel(restore_frame=False)
+                # Another tick can be queued between the failure and this timer.
+                if owner.frame_current != frame or owner.frame_subframe != subframe:
+                    owner.frame_set(frame, subframe=subframe)
+                break
+            return None
+
+        bpy.app.timers.register(cancel, first_interval=0.0)
+
     def _frame_changed_post_animation(self, scene, depsgraph):
         if not scene.qmyi.simulation.simulation_with_animation:
             self.stop_simulation_with_animation()
             return
         if not self.running:
             return
-        if not self._sample_live_wind(scene, animated=True, depsgraph=depsgraph):
+        try:
+            if not self._sample_live_wind(scene, animated=True, depsgraph=depsgraph):
+                self._pause_failed_playback(scene)
+                return
+            self._advance_animation_frame(scene, depsgraph)
+        except (RuntimeError, ValueError, IndexError, ReferenceError, TypeError) as error:
+            self.contact_error = f"Frame {scene.frame_current}: {error}"
+            self._pause_failed_playback(scene)
+            if self.live_settings and self.live_settings.values.get("planar_dat"):
+                try:
+                    self.contact_stats = self.simulator.contact_status()
+                    obstruction = self.contact_stats.get("obstruction") or {}
+                    objects = [self.simulated_objects[index]["obj"].name
+                               for index in (obstruction.get("object_a"), obstruction.get("object_b"))
+                               if isinstance(index, int) and 0 <= index < len(self.simulated_objects)]
+                    if objects:
+                        self.contact_error += " " + " / ".join(objects)
+                        if obstruction.get("pair"):
+                            self.contact_error += f" ({obstruction['pair']})"
+                except (RuntimeError, ValueError, ReferenceError, AttributeError, KeyError):
+                    # A failing diagnostic must not prevent stopping the handler.
+                    pass
+            scene.qmyi.simulation.simulation_with_animation = False
+            report_error(self.contact_error)
             return
+
+    def _advance_animation_frame(self, scene, depsgraph):
         update_times, update_time_step = animation_frame_timing(scene, self._step_h())
         vertices_data = self.recode_collision_vertices(depsgraph)
         start_time = time.time()
@@ -681,19 +736,13 @@ class SimulationManager:
                 self.world_matrixs[i] = data['obj'].matrix_world.copy()
                 self.simulator.update_world_matrix(i, self.world_matrixs[i])  # TODO lerp
         for t in range(update_times):  # Each substep consumes its predecessor.
-            try:
-                for i, vertices in vertices_data.items():  # One native upload per object.
-                    vertices_lerp = vertices
-                    if i in self.pending_frame_vertices:
-                        a = (t + 1) / update_times
-                        vertices_lerp = self.pending_frame_vertices[i] * (1 - a) + vertices_lerp * a
-                    self.simulator.update_local_vertices(i, vertices_lerp)
-                self.simulator.update(update_time_step)
-            except (RuntimeError, ValueError, IndexError) as error:
-                self.contact_error = str(error)
-                scene.qmyi.simulation.simulation_with_animation = False
-                report_error(self.contact_error)
-                return
+            for i, vertices in vertices_data.items():  # One native upload per object.
+                vertices_lerp = vertices
+                if i in self.pending_frame_vertices:
+                    a = (t + 1) / update_times
+                    vertices_lerp = self.pending_frame_vertices[i] * (1 - a) + vertices_lerp * a
+                self.simulator.update_local_vertices(i, vertices_lerp)
+            self.simulator.update(update_time_step)
             self.run_count += 1
         self.pending_frame_vertices = vertices_data
         if self.live_settings and self.live_settings.values.get("planar_dat"):
@@ -709,12 +758,20 @@ class SimulationManager:
     def start_simulation_with_animation(self):
         if self.running:
             return True
+        self._playback_stop = None
         invalid = self.invalid_simulated_patterns()
         if invalid:
             self.refuse_invalid_start(invalid)
             return False
-        self._bind_live()
-        self.pending_frame_vertices = self.recode_collision_vertices(bpy.context.evaluated_depsgraph_get())
+        try:
+            self._bind_live()
+            self.pending_frame_vertices = self.recode_collision_vertices(bpy.context.evaluated_depsgraph_get())
+        except (RuntimeError, ValueError, IndexError, ReferenceError, TypeError) as error:
+            scene = bpy.context.scene
+            self.contact_error = f"Frame {scene.frame_current}: {error}"
+            self._pause_failed_playback(scene)
+            self.stop_simulation_with_animation()
+            raise ValueError(self.contact_error) from error
 
         # A run without recording leaves the previous take available. The
         # first recorded sample replaces it, including any stale tail frames.

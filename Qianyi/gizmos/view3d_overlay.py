@@ -15,8 +15,8 @@ Passes, each behind its own switch in the 3D sidebar's Overlays panel:
   and it follows whatever shape the viewport is showing.
 * **HUD** - what the run is doing and how fast, in the corner of the viewport.
 
-Both drawn passes offset their vertices towards the camera in the vertex shader
-(``depth_offset`` along ``camera_pos - pos``). The overlay draws the same surface
+Both drawn passes offset vertices along the projection ray: parallel rays in
+orthographic views and a common eye in perspective. The overlay draws the same surface
 the viewport has already shaded, so without the offset the two depth values tie
 and the result flickers as the view moves. The offset is a fraction of the drawn
 garment's size, computed when a batch is built and pushed per draw, so orbiting
@@ -38,6 +38,7 @@ from gpu.types import GPUShaderCreateInfo
 from gpu_extras.batch import batch_for_shader
 
 from ..declarations import Panels
+from ..utilities.contact_marks import snapshot
 from .GizmosMeshRenderer import (mesh_has_simulation_frame, mesh_strain_colors,
                                  read_vertex_colors)
 
@@ -82,12 +83,12 @@ def _visible(context):
     return bool(overlay.show_overlays)
 
 
-def _camera_position(context):
-    """The viewport's camera position in world space, or None."""
-    region_data = getattr(context, "region_data", None)
-    if region_data is None:
-        return None
-    return region_data.view_matrix.inverted().translation
+def _view_ray(region_data):
+    """Homogeneous eye: a point in perspective, a direction in orthographic."""
+    inverse = region_data.view_matrix.inverted()
+    if region_data.is_perspective:
+        return (*inverse.translation, 1.0)
+    return (*inverse.col[2].xyz.normalized(), 0.0)
 
 
 def _pattern_objects(context):
@@ -174,10 +175,8 @@ class View3DOverlay:
         shader_info.vertex_out(interface)
         shader_info.fragment_out(0, 'VEC4', "fragColor")
         shader_info.push_constant('MAT4', "ModelViewProjectionMatrix")
-        # The camera position and the lift travel together in one vector: a
-        # single VEC4 push constant is the form every other shader in this
-        # add-on uses, and it keeps the two values in step by construction.
-        shader_info.push_constant('VEC4', "camera_and_offset")
+        shader_info.push_constant('VEC4', "view_eye")
+        shader_info.push_constant('FLOAT', "depth_offset")
         # Positions arrive in world space, so the only transform is the
         # viewport's own view/projection. Pulling the vertex towards the camera
         # by depth_offset is what keeps this pass from tying with the surface
@@ -185,9 +184,7 @@ class View3DOverlay:
         shader_info.vertex_source("""
         void main()
         {
-            vec3 camera_pos = camera_and_offset.xyz;
-            float depth_offset = camera_and_offset.w;
-            vec3 to_camera = camera_pos - pos;
+            vec3 to_camera = view_eye.xyz - pos * view_eye.w;
             float distance = length(to_camera);
             vec3 lifted = pos + (distance > 0.0
                                  ? (to_camera / distance) * depth_offset
@@ -207,12 +204,17 @@ class View3DOverlay:
 
     def _bind_uniforms(self, context, offset=None):
         """Bind the shader and push the view-dependent values."""
-        camera = _camera_position(context)
-        position = tuple(camera) if camera else (0.0, 0.0, 0.0)
+        region = context.region_data
         lift = float(self.depth_offset if offset is None else offset)
+        if not region.is_perspective:
+            # A wide ortho clip range can quantize the whole world-space
+            # lift to a single depth value. Allow several depth units.
+            scale = abs(region.window_matrix[2][2])
+            if scale > 0.0:
+                lift = max(lift, 8.0 / ((1 << 24) * scale))
         self.shader.bind()
-        self.shader.uniform_float("camera_and_offset",
-                                  (position[0], position[1], position[2], lift))
+        self.shader.uniform_float("view_eye", _view_ray(region))
+        self.shader.uniform_float("depth_offset", lift)
 
     # ----------------------------------------------------------------- surface
     def _build_surface(self, context, objects, mode):
@@ -222,8 +224,9 @@ class View3DOverlay:
         batches = []
         span = 0.0
         for obj in objects:
-            colors = (mesh_strain_colors(obj) if mode == 'STRESS'
-                      else read_vertex_colors(obj.data))
+            colors = mesh_strain_colors(obj) if mode == 'STRESS' else snapshot(obj)
+            if colors is None and mode == 'DEBUG':
+                colors = read_vertex_colors(obj.data)
             if colors is None:
                 continue
             evaluated = obj.evaluated_get(depsgraph)
@@ -253,10 +256,10 @@ class View3DOverlay:
         from ..simulation.simulation_manager import simulation_manager
 
         objects = [obj for obj in _pattern_objects(context)
-                   if mesh_has_simulation_frame(obj)]
+                   if mesh_has_simulation_frame(obj) or (mode == 'DEBUG' and snapshot(obj) is not None)]
         if not objects:
             return
-        key = (mode, simulation_manager.frame_key(),
+        key = (mode, simulation_manager.frame_key(), id(simulation_manager.contact_check),
                tuple(obj.name for obj in objects))
         if key != self.surface_key:
             self.surface_batches = self._build_surface(context, objects, mode)

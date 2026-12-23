@@ -4,6 +4,7 @@ from bpy.props import BoolProperty, FloatProperty, IntProperty, FloatVectorPrope
 from bpy.types import Panel, PropertyGroup
 
 from .. import global_data
+from ._pin_indices import occupied_vertices
 from ..utilities.console import console_print, console
 
 
@@ -173,7 +174,10 @@ class ObjectSimulationProperties(PropertyGroup):
         by_index = {group.index: values for key, values in weights.items()
                     if (group := obj.vertex_groups.get(key)) is not None}
         if by_index:
-            for index, vertex in enumerate(vertices):
+            occupied = occupied_vertices(obj)
+            rows = (enumerate(vertices) if occupied is None else
+                    ((index, vertices[index]) for index in occupied))
+            for index, vertex in rows:
                 groups = vertex.groups
                 if groups:
                     for membership in groups:

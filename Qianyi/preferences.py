@@ -1,16 +1,49 @@
-"""Add-on preferences: where user pattern components live."""
+"""User-level settings for Qianyi."""
 
 import os
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import BoolProperty, FloatVectorProperty, IntProperty, StringProperty
 from bpy.utils import register_classes_factory
 
 PACKAGE_NAME = __package__
+DEFAULT_PREVIEW_COLOR = (1.0, 1.0, 0.0)
+DEFAULT_PREVIEW_WIDTH = 7
+
+
+def preview_line_style(context):
+    """Return the shared 2D stroke, including in script-only registrations."""
+    addon = context.preferences.addons.get(PACKAGE_NAME)
+    prefs = getattr(addon, "preferences", None)
+    if prefs is None:
+        return (*DEFAULT_PREVIEW_COLOR, 1.0), DEFAULT_PREVIEW_WIDTH
+    return (*prefs.preview_line_color, 1.0), prefs.preview_line_width
+
+
+def _redraw_viewports(self, context):
+    for window in context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type in {'VIEW_3D', 'NODE_EDITOR'}:
+                area.tag_redraw()
 
 
 class QianyiPreferences(bpy.types.AddonPreferences):
     bl_idname = PACKAGE_NAME
+
+    preview_line_color: FloatVectorProperty(
+        name="Preview Line Color", subtype='COLOR_GAMMA', size=3,
+        default=DEFAULT_PREVIEW_COLOR, min=0.0, max=1.0, update=_redraw_viewports,
+    )
+    preview_line_width: IntProperty(
+        name="Preview Width (px)", default=DEFAULT_PREVIEW_WIDTH,
+        min=1, max=32, update=_redraw_viewports,
+    )
+
+    show_vr_panel: BoolProperty(
+        name="Show QYVR Panel",
+        default=False,
+        update=_redraw_viewports,
+    )
 
     components_path: StringProperty(
         name="Component Folders",
@@ -21,6 +54,12 @@ class QianyiPreferences(bpy.types.AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
+        row = layout.row(align=True)
+        row.label(text="2D Preview Lines")
+        row.prop(self, "preview_line_color", text="")
+        row.prop(self, "preview_line_width")
+        if bpy.app.build_options.xr_openxr:
+            layout.prop(self, "show_vr_panel")
         layout.label(text="Pattern components")
         layout.prop(self, "components_path")
         layout.label(text=f"Several folders: separate them with '{os.pathsep}'")

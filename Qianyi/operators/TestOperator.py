@@ -40,13 +40,10 @@ class NODE_OT_add_poly(Operator, StateOperator):
         self.rect = None
 
         def cb1(_self, _context):
-            n1 = len(self.draw_manager.lines)
             self.rect = self.draw_manager.add_Rect()
             co = region2view_coord(context, _self.point_position)
-            context.workspace.status_text_set(f"cb1 : {co} ")
             self.rect.set_p1(co)
             self.rect.set_p2(co)
-            # context.workspace.status_text_set(f"cb1 : {_self.point_position}")
 
         p1state.succeed_cb.append(cb1)
 
@@ -62,20 +59,26 @@ class NODE_OT_add_poly(Operator, StateOperator):
 
     def handle_success(self, context: Context, state):
         node_tree = get_active_node_tree(context)
-        if node_tree is not None:
-            p = node_tree.add_pattern()
-            p.add_vertex(self.rect.l1.p1)
-            p.add_vertex(self.rect.l1.p2)
-            p.add_vertex(self.rect.l3.p1)
-            p.add_vertex(self.rect.l3.p2)
-            p.add_edge(0, 1)
-            p.add_edge(1, 2)
-            p.add_edge(2, 3)
-            p.add_edge(3, 0)
+        a, b = self.rect.p1, self.rect.p2
+        if node_tree is None or a.x == b.x or a.y == b.y:
+            self.return_state = ReturnState.CANCELLED
+            return
+
+        p = node_tree.add_pattern()
+        try:
+            for co in (self.rect.l1.p1, self.rect.l1.p2, self.rect.l3.p1, self.rect.l3.p2):
+                p.add_vertex(co)
+            for i in range(4):
+                p.add_edge(i, (i + 1) % 4, update=False)
             p.ensure_edge_ccw()
+            p.generate_mesh()
+        except Exception:
+            node_tree.remove_patterns([p], expand_groups=False)
+            raise
 
     def handle_failure(self, context, state: IState):
         self.return_state = ReturnState.CANCELLED
+
     def fini(self, context: Context):
         self.draw_manager.clear()
         context.area.tag_redraw()

@@ -14,6 +14,7 @@ from ..model.sewing import SewingOneSide
 from ..model.qianyi_project import QianyiProject, edge_click_fraction, edge_point_at, sewing_half_directions
 from ..utilities.console import console
 from .edit_gizmos import Point, Line, Rect
+from .preview import draw_segments, preview_stroke
 from .moving_curve import MovingCurve, MovingCurveWhole
 from .pattern_renderer import PatternRenderer
 from .points_renderer import PointsRenderer
@@ -92,7 +93,6 @@ def handles_visible(edge) -> bool:
 TOOL_POINT_COLOR = (0.2, 1.0, 1.0, 1.0)
 TOOL_PIVOT_COLOR = (1.0, 0.55, 0.1, 1.0)
 TOOL_TARGET_COLOR = (0.3, 1.0, 0.3, 1.0)
-TOOL_LINE_COLOR = (1.0, 0.65, 0.15, 0.9)
 # The points of a chain, shown while a seam half is being edited: what a dragged
 # end snaps to. Smaller and quieter than a selected point, because they are there
 # to be read, not to be taken.
@@ -863,6 +863,14 @@ class TempDrawManager:
 
         return first_half(previous_location) != first_half(self.mouse_location)
 
+    def _draw_sewing_preview(self, context, project):
+        edge = project.selected_sewing_edge1
+        if edge is not None and edge.renderer is not None:
+            with preview_stroke(context) as (color, width):
+                edge.renderer.draw(color=color, thickness=width,
+                                   pattern=project.selected_sewing_pattern1)
+        self.draw_sewing_direction_preview(context, project)
+
     def draw_sewing_direction_preview(self, context, project):
         """Show which ends would be stitched while the second edge is hovered.
 
@@ -905,11 +913,7 @@ class TempDrawManager:
             pattern1.pattern_to_view_pos(edge_point_at(edge1, end1)),
             pattern2.pattern_to_view_pos(edge_point_at(hover, end2)),
         ]
-        shader.bind()
-        gpu.state.blend_set("ALPHA")
-        gpu.state.line_width_set(1.5)
-        shader.uniform_float("color", (0.2, 0.8, 0.8, 1.0))
-        batch_for_shader(shader, 'LINES', {"pos": positions}).draw(shader)
+        draw_segments(context, positions)
 
     def draw_hover(self, qmyi):
         """Highlight the object under the pointer."""
@@ -1033,24 +1037,11 @@ class TempDrawManager:
         if self.uniform_color_shader is None:
             self.uniform_color_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
         shader = self.uniform_color_shader
-        if self.lines:
-            coords = []
-            for line in self.lines:  # one transient segment per tool entry
-                coords.extend((line.p1, line.p2))
-            shader.bind()
-            shader.uniform_float("color", (0.2, 0.8, 0.2, 0.8))
-            batch_for_shader(shader, "LINES", {"pos": coords}).draw(shader)
 
         if qmyi.edit_mode == "SEWING":
             self.draw_sewing_points(shader, project)
             if qmyi.edit_sub_mode == "ADD_SEWING1":
-                # The edge the first click was made on stays highlighted: the
-                # member it was clicked on, not the chain's owner.
-                edge = project.selected_sewing_edge1
-                if edge is not None and edge.renderer is not None:
-                    edge.renderer.draw(color=(0.2, 0.8, 0.8, 1), thickness=10.0,
-                                       pattern=project.selected_sewing_pattern1)
-                self.draw_sewing_direction_preview(context, project)
+                self._draw_sewing_preview(context, project)
 
         if qmyi.edit_mode == "EDGE" and qmyi.edit_sub_mode in ("ADD_VERTEX", "ADD_SPLINE_POINT"):
             if project.nearest_point is not None and project.nearest_pattern is not None:
@@ -1059,21 +1050,36 @@ class TempDrawManager:
                                   project.nearest_point)
                 nearest.draw(TOOL_POINT_COLOR, 12.0)
 
-        if self.tool_polyline and len(self.tool_polyline) > 1:
-            shader.bind()
-            gpu.state.blend_set("ALPHA")
-            shader.uniform_float("color", TOOL_LINE_COLOR)
-            gpu.state.line_width_set(2.5)
-            batch_for_shader(shader, "LINE_STRIP", {"pos": self.tool_polyline}).draw(shader)
+        self._draw_tool_previews(context)
 
-        if self.tool_lines:
-            coords = []
-            for line in self.tool_lines:  # one transient segment per tool entry
-                coords.extend((line.p1, line.p2))
-            shader.bind()
-            shader.uniform_float("color", TOOL_LINE_COLOR)
-            gpu.state.line_width_set(2.5)
-            batch_for_shader(shader, "LINES", {"pos": coords}).draw(shader)
+    def _draw_tool_previews(self, context):
+        """Use one transient layer for the legacy and batched renderers."""
+        if (self.lines or self.tool_lines or self.tool_polyline or self.moving_curves
+                or self.symmetry_axis is not None or self.symmetry_preview):
+            with preview_stroke(context) as (color, width):
+                shader = self.uniform_color_shader
+                shader.bind()
+                shader.uniform_float("color", color)
+                if self.lines or self.tool_lines:
+                    coords = [p for line in (*self.lines, *self.tool_lines)
+                              for p in (line.p1, line.p2)]
+                    batch_for_shader(shader, "LINES", {"pos": coords}).draw(shader)
+                if self.tool_polyline and len(self.tool_polyline) > 1:
+                    batch_for_shader(shader, "LINE_STRIP", {"pos": self.tool_polyline}).draw(shader)
+                if self.symmetry_axis is not None:
+                    batch_for_shader(shader, "LINES", {"pos": self.symmetry_axis}).draw(shader)
+                for path in self.symmetry_preview:
+                    batch_for_shader(shader, "LINE_STRIP", {"pos": path}).draw(shader)
+                if self.symmetry_preview and self.symmetry_source:
+                    # Mark the kept side without recoloring the preview curves.
+                    markers = [path[len(path) // 2] for path in self.symmetry_source if len(path)]
+                    if markers:
+                        shader.uniform_float("color", TOOL_TARGET_COLOR)
+                        gpu.state.point_size_set(max(12, width + 4))
+                        batch_for_shader(shader, "POINTS", {"pos": markers}).draw(shader)
+                for moving_curve in self.moving_curves:
+                    moving_curve.renderer.draw_instances(
+                        color, width, handles=True, handle_color=color)
 
         if self.tool_points:
             for kind, color, size in (("hover", TOOL_POINT_COLOR, 12.0),
@@ -1089,25 +1095,6 @@ class TempDrawManager:
                     if pattern is not None:
                         renderer.add_point(pattern, point)
                 renderer.draw(color, size)
-
-        for moving_curve in self.moving_curves:
-            moving_curve.renderer.draw_instances(
-                (1, 1, 0, 1), 7, handles=True, handle_color=(0, 1, 0, 1))
-
-        if self.symmetry_axis is not None or self.symmetry_preview:
-            shader.bind()
-            gpu.state.line_width_set(2.0)
-            if self.symmetry_axis is not None:
-                shader.uniform_float("color", (0.12, 0.85, 0.95, 1.0))
-                batch_for_shader(shader, "LINES", {"pos": self.symmetry_axis}).draw(shader)
-            shader.uniform_float("color", TOOL_LINE_COLOR)
-            for path in self.symmetry_preview:  # one transient path per preview
-                batch_for_shader(shader, "LINE_STRIP", {"pos": path}).draw(shader)
-            if self.symmetry_source:
-                shader.uniform_float("color", (0.12, 1.0, 0.38, 1.0))
-                for path in self.symmetry_source:  # one transient source per preview
-                    batch_for_shader(shader, "LINE_STRIP", {"pos": path}).draw(shader)
-            gpu.state.line_width_set(1.0)
 
     def _draw_batched(self, context, project, qmyi) -> None:
         """Draw the neutral cached plan and the remaining dynamic overlays."""
@@ -1153,22 +1140,6 @@ class TempDrawManager:
         if self.uniform_color_shader is None:
             self.uniform_color_shader = gpu.shader.from_builtin('UNIFORM_COLOR')
         shader = self.uniform_color_shader
-        if len(self.lines) > 0:
-            coords = []
-            for line in self.lines:
-                coords.append(line.p1)
-                coords.append(line.p2)
-
-            # bpy.context.workspace.status_text_set(f"{len(self.lines)}{ coords}")
-            rect_batch = batch_for_shader(
-                shader, 'LINES',
-                {"pos": coords}
-            )
-
-            shader.bind()
-            shader.uniform_float("color", (0.2, 0.8, 0.2, 0.8))
-            gpu.state.line_width_set(3.0)
-            rect_batch.draw(shader)
 
         patterns = project.patterns
         # The ID pass reads the same flags this draw is about to clear, so what
@@ -1334,86 +1305,14 @@ class TempDrawManager:
                 is_selected = s.side1.is_selected or s.side2.is_selected
                 s.renderer.draw(dashed_line=is_selected)
             if qmyi.edit_sub_mode == "ADD_SEWING1":
-                # console.info("edge1",project.selected_sewing_edge1)
-                if project.selected_sewing_edge1 is not None:
-                    # The highlight goes on the member the first click was made
-                    # on: the edge is shared by its chain, and the chain's owner
-                    # is not necessarily the pattern the pointer was over.
-                    project.selected_sewing_edge1.renderer.draw(
-                        color=(0.2, 0.8, 0.8, 1), thickness=10.0,
-                        pattern=project.selected_sewing_pattern1)
-                    self.draw_sewing_direction_preview(context, project)
+                self._draw_sewing_preview(context, project)
             # Every sewing tool snaps to the points of a chain - drawing one,
             # moving one, or joining two edges - so they are shown for the whole
             # mode rather than for one of its sub-modes.
             self.draw_sewing_points(shader, project)
         points_renderer.draw(SELECTED_VERTEX_COLOR, 10)
 
-        if self.tool_polyline and len(self.tool_polyline) > 1:
-            # One polyline, one batch: an outline has a sample per few
-            # millimetres and drawing it a segment at a time is what made the
-            # preview slow.
-            polyline_batch = batch_for_shader(
-                shader, 'LINE_STRIP', {"pos": self.tool_polyline})
-            shader.bind()
-            shader.uniform_float("color", TOOL_LINE_COLOR)
-            gpu.state.line_width_set(2.5)
-            polyline_batch.draw(shader)
-
-        if self.tool_lines:
-            # The tool's own preview: the radius it is measuring, the arc it
-            # would add. Drawn in its own colour so it is not mistaken for the
-            # selection or for a pattern edge.
-            coords = []
-            for line in self.tool_lines:  # loop: one previewed segment per entry
-                coords.append(line.p1)
-                coords.append(line.p2)
-            tool_batch = batch_for_shader(shader, 'LINES', {"pos": coords})
-            shader.bind()
-            shader.uniform_float("color", TOOL_LINE_COLOR)
-            gpu.state.line_width_set(2.5)
-            tool_batch.draw(shader)
-
-        if self.tool_points:
-            # What the active tool would act on: drawn over the pattern so the
-            # point a click lands on is visible before the click happens.
-            for kind, color, size in (("hover", TOOL_POINT_COLOR, 12.0),
-                                      ("pivot", TOOL_PIVOT_COLOR, 16.0),
-                                      ("target", TOOL_TARGET_COLOR, 16.0)):
-                # loop: one kind of tool point per pass
-                chosen = [(uuid_value, point) for uuid_value, point, point_kind
-                          in self.tool_points if point_kind == kind]
-                if not chosen:
-                    continue
-                tool_renderer = PointsRenderer()
-                for uuid_value, point in chosen:  # loop: one tool point
-                    pattern = global_data.get_obj_by_uuid(uuid_value, check_uuid=False)
-                    if pattern is not None:
-                        tool_renderer.add_point(pattern, point)
-                tool_renderer.draw(color, size)
-
-        if self.moving_curves:
-            for mc in self.moving_curves:
-                # The handles come with the members: a drag that moves a handle
-                # has to show it where each member is drawn, not only on the one
-                # that owns the Sketch.
-                mc.renderer.draw_instances((1, 1, 0, 1), 7, handles=True,
-                                           handle_color=(0, 1, 0, 1))
-
-        if self.symmetry_axis is not None or self.symmetry_preview:
-            shader.bind()
-            gpu.state.line_width_set(2.0)
-            if self.symmetry_axis is not None:
-                shader.uniform_float("color", (0.12, 0.85, 0.95, 1.0))
-                batch_for_shader(shader, 'LINES', {"pos": self.symmetry_axis}).draw(shader)
-            shader.uniform_float("color", TOOL_LINE_COLOR)
-            for path in self.symmetry_preview:  # One strip per connected preview.
-                batch_for_shader(shader, 'LINE_STRIP', {"pos": path}).draw(shader)
-            if self.symmetry_source:
-                shader.uniform_float("color", (0.12, 1.0, 0.38, 1.0))
-                for path in self.symmetry_source:
-                    batch_for_shader(shader, 'LINE_STRIP', {"pos": path}).draw(shader)
-            gpu.state.line_width_set(1.0)
+        self._draw_tool_previews(context)
         self.last_edit_mode = qmyi.edit_mode
 
         # console.info(f"mode: {(time.time() - start_time) * 1000}")

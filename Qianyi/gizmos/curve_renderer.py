@@ -125,9 +125,9 @@ class CurveRenderer(BaseRenderer):
         gpu.state.blend_set('ALPHA')
         gpu.state.line_width_set(thickness)
         self.shader.bind()
-        self.shader.uniform_float("color", color)
-
         for pattern in patterns:
+            # Drawing handles changes the uniform before the next instance.
+            self.shader.uniform_float("color", color)
             transform_matrix = pattern.calc_matrix()
             self.update_model_matrix(transform_matrix)
             self.batch.draw(self.shader)
@@ -221,7 +221,7 @@ class MovingCurveRenderer(CurveRenderer):
             {"pos": lines},
         )
 
-    def draw_preview(self, color=(1.0, 1.0, 1.0, 0.5), thickness=1.0, offset=(0, 0)):
+    def draw_preview(self, color, thickness, offset=(0, 0)):
         if not self.batch:
             self.update_batch()
 
@@ -234,7 +234,6 @@ class MovingCurveRenderer(CurveRenderer):
         self.update_model_matrix(transform_matrix)
         self.batch.draw(self.shader)
         gpu.state.point_size_set(thickness * 2)
-        self.shader.uniform_float("color", (0, 1, 0, 1))
         self.handles_line_batch.draw(self.shader)
         self.shader.uniform_float("color", (1, 1, 1, 1))
         if self.moving_edge.handle1_type != "VECTOR":

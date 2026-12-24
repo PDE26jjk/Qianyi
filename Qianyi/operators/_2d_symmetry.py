@@ -179,7 +179,7 @@ class NODE_OT_pattern_symmetry(Operator2DBase):
                 world = -side if self.axis == 'Y' and self.pattern.is_mirror else side
                 label = (("Bottom", "Top") if self.axis == 'X' else ("Left", "Right"))[world > 0]
                 lost = ", ".join(f"{i+1}/{j+1}/{k+1}" for i,j,k in result.lost)
-                self.reason = f"Keep {label} (green)" + (f"  |  Remove seam/side/span {lost}" if lost else "")
+                self.reason = f"Keep {label} (green dots)" + (f"  |  Remove seam/side/span {lost}" if lost else "")
         else:
             self.reason = "Move off the axis to choose a side"
         context.area.header_text_set(self.reason + "  |  Click: apply  |  Esc: cancel")

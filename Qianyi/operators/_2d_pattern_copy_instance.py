@@ -4,6 +4,7 @@ from bpy.props import BoolProperty
 from bpy.utils import register_classes_factory
 
 from ..utilities.console import console
+from ..gizmos.preview import preview_stroke
 from ._2d_operator_base import Operator2DBase
 from .states.PointSelectionState import PointPickState
 from .states.StatefulOperator import StateOperator, ReturnState
@@ -76,13 +77,13 @@ class NODE_OT_pattern_copy_instance(Operator2DBase, StateOperator):
 
     def _draw_preview(self, context):
         if self.new_anchors is not None:
-            for renderer, new_anchor in zip(self.pats_renderers, self.new_anchors):
-                mirror_x = renderer.pattern.is_mirror ^ self.mirror
-                renderer.draw_instance_edges(
-                    anchor=new_anchor,
-                    rotation=renderer.pattern.rotation,  # 或从源板片直接取 rotation
-                    mirror=mirror_x
-                )
+            with preview_stroke(context) as (color, width):
+                for renderer, new_anchor in zip(self.pats_renderers, self.new_anchors):
+                    renderer.draw_instance_edges(
+                        anchor=new_anchor, rotation=renderer.pattern.rotation,
+                        mirror=renderer.pattern.is_mirror ^ self.mirror,
+                        color=color, thickness=width,
+                    )
 
     def handle_success(self, context, state):
         for src, new_anchor in zip(self.source_pats, self.new_anchors):

@@ -5,8 +5,7 @@ from bpy.props import FloatVectorProperty, BoolProperty, FloatProperty
 from bpy.types import Context
 from bpy.utils import register_classes_factory
 from mathutils import Vector, Matrix
-import gpu
-from gpu_extras.batch import batch_for_shader
+from ..gizmos.preview import draw_segments
 from ..utilities.console import console
 from ._2d_operator_base import Operator2DBase
 from .states.IState import IState
@@ -155,12 +154,7 @@ class NODE_OT_pattern_rotate(Operator2DBase, StateOperator):
             current_dist += step
         if len(points) < 2:
             return
-        shader = gpu.shader.from_builtin('UNIFORM_COLOR')
-        shader.bind()
-        # 设置虚线颜色为白色
-        shader.uniform_float("color", (1.0, 1.0, 1.0, 1.0))
-        batch = batch_for_shader(shader, 'LINES', {"pos": points})
-        batch.draw(shader)
+        draw_segments(context, points)
 
     def remove_draw_handler(self):
         """移除绘制回调"""

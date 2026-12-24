@@ -10,6 +10,7 @@ from .states.IState import IState
 from .states.StatefulOperator import StateOperator, ReturnState
 from ..declarations import Operators
 from ..gizmos.moving_curve import MovingCurve
+from ..gizmos.preview import draw_pen_preview
 from ..model.pattern import interactive_edit_allowed
 from ..utilities.node_tree import get_active_node_tree
 from ..model.qianyi_data import ensure_edit_mode
@@ -47,12 +48,7 @@ class NODE_OT_pattern_create_by_pen(Operator2DBase, StateOperator):
 
         p1state.data_change_cb.append(cb1)
         self._draw_handler = bpy.types.SpaceNodeEditor.draw_handler_add(
-            self._draw_preview, (context, p1state), 'WINDOW', 'POST_VIEW')
-
-    def _draw_preview(self, context, state: CurvePenState):
-        if state.moving_curves:
-            for mc in state.moving_curves:
-                mc.renderer.draw_preview((1, 1, 1, 1), 2)
+            draw_pen_preview, (context, p1state), 'WINDOW', 'POST_VIEW')
 
     def handle_success(self, context: Context, state):
         state: CurvePenState

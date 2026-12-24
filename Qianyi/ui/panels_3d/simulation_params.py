@@ -287,13 +287,24 @@ class ContactInspectOperator(bpy.types.Operator):
     bl_label = "Check Mesh Intersections"
     bl_description = "Check the current simulation mesh without stepping or repairing it"
 
+    @classmethod
+    def poll(cls, context):
+        if context.mode == 'EDIT_MESH':
+            cls.poll_message_set("Leave Edit Mode to check the updated mesh")
+            return False
+        return True
+
     def execute(self, context):
         from ...qyapi import sim, QyapiError
         from ...simulation.simulation_manager import simulation_manager as manager
+        previous = manager.contact_check
         try:
             result = sim.check_intersections(scene=not manager.running and not sim.status()["unsynced"],
                                              _highlight=True)
         except QyapiError as error:
+            if previous and "_display" in previous:
+                from ...utilities.contact_marks import exit_debug
+                exit_debug(context, previous)
             manager.contact_check = None
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
@@ -302,10 +313,116 @@ class ContactInspectOperator(bpy.types.Operator):
         if "_colors" in result:
             result["_frame"] = manager.frame_key()
             from ...utilities.contact_marks import highlight
-            highlight(context)
+            highlight(context, result, previous)
         self.report({'INFO'} if result["clear"] else {'WARNING'},
                     f"{result['crossings']} edge-face hits, {result['degenerate']} degenerate faces")
         return {'FINISHED'}
+
+
+class ContactExitDebugOperator(bpy.types.Operator):
+    bl_idname = "qmyi.contact_exit_debug"
+    bl_label = "Exit Debug View"
+    bl_description = "Restore the pattern and viewport display without clearing the check"
+
+    @classmethod
+    def poll(cls, context):
+        q = context.scene.qmyi
+        return q.pattern_display_mode == 'DEBUG' or q.view3d_vertex_colors == 'DEBUG'
+
+    def execute(self, context):
+        from ...simulation.simulation_manager import simulation_manager
+        from ...utilities.contact_marks import exit_debug
+        exit_debug(context, simulation_manager.contact_check or {})
+        return {'FINISHED'}
+
+
+class ContactEditOperator(bpy.types.Operator):
+    bl_idname = "qmyi.contact_edit"
+    bl_label = "Edit Intersecting Vertices"
+    bl_description = "Stop simulation and cache playback and select the marked vertices on QYSim"
+    bl_options = {'UNDO'}
+    object_name: bpy.props.StringProperty(options={'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context):
+        from ...qyapi import sim
+        if context.mode != 'OBJECT':
+            cls.poll_message_set("Switch to Object Mode first")
+            return False
+        if sim._session.unsynced:
+            cls.poll_message_set("Sync or discard pending simulation results first")
+            return False
+        return True
+
+    def execute(self, context):
+        import bmesh
+        from ...qyapi import sim
+        from ...simulation.simulation_manager import simulation_manager as manager
+        from ...utilities.contact_marks import edit_signature, exit_debug, snapshot
+
+        hit = manager.contact_check or {}
+        target = hit.get("_targets", {}).get(self.object_name)
+        obj = context.view_layer.objects.get(self.object_name)
+        if (target is None or hit.get("_scene") != context.scene.session_uid
+                or obj is None or obj.type != 'MESH' or snapshot(obj) is None
+                or not obj.qmyi_simulation_props.is_pattern_mesh):
+            self.report({'WARNING'}, "Mesh or frame changed. Check intersections again")
+            return {'CANCELLED'}
+        indices, signature = target
+        mesh = obj.data
+        keys = mesh.shape_keys
+        key = keys.key_blocks.get("QYSim") if keys else None
+        if (not obj.is_editable or not mesh.is_editable or mesh.users - int(mesh.use_fake_user) > 1
+                or not key or not keys.is_editable or key.lock_shape or mesh.is_editmode):
+            self.report({'WARNING'}, "The pattern needs an editable, single-user mesh and unlocked QYSim")
+            return {'CANCELLED'}
+        if not obj.visible_get(view_layer=context.view_layer) or obj not in context.selectable_objects:
+            self.report({'WARNING'}, "Make this pattern visible and selectable first")
+            return {'CANCELLED'}
+        if signature != edit_signature(obj):
+            self.report({'WARNING'}, "Mesh or frame changed. Check intersections again")
+            return {'CANCELLED'}
+
+        if context.screen and context.screen.is_animation_playing:
+            bpy.ops.screen.animation_cancel(restore_frame=False)
+        # Retire the run before entering Edit Mode. This also drops the stale report.
+        sim._begin_pattern_edit(context.scene)
+        exit_debug(context, hit)
+        for other in context.selected_objects:
+            other.select_set(False)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        obj.active_shape_key_index = keys.key_blocks.find("QYSim")
+        obj.use_shape_key_edit_mode = False
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_mode(type='VERT')
+        bpy.ops.mesh.select_all(action='DESELECT')
+        bm = bmesh.from_edit_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        for index in indices:
+            vertex = bm.verts[int(index)]
+            if vertex.hide:
+                vertex.hide_set(False)
+            vertex.select_set(True)
+        bm.select_flush_mode()
+        bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
+        return {'FINISHED'}
+
+
+def _edit_buttons(layout, targets):
+    for name, (indices, _) in targets:
+        button = layout.operator("qmyi.contact_edit", text=f"{name}  ({len(indices)})",
+                                 translate=False, icon='EDITMODE_HLT')
+        button.object_name = name
+
+
+class QY_MT_contact_patterns(bpy.types.Menu):
+    bl_label = "All Intersecting Patterns"
+
+    def draw(self, context):
+        from ...simulation.simulation_manager import simulation_manager
+        hit = simulation_manager.contact_check or {}
+        _edit_buttons(self.layout, hit.get("_targets", {}).items())
 
 
 class ContactMemoryOperator(bpy.types.Operator):
@@ -383,6 +500,14 @@ def draw_contact(layout, context):
             box.label(text=f"Edge {hit['edge']} · Face {hit['face']}")
         if "marked_count" in hit:
             box.label(text=f"Marked cloth vertices: {hit['marked_count']}")
+            box.operator("qmyi.contact_exit_debug", icon='HIDE_ON')
+            targets = hit.get("_targets")
+            if targets and "_colors" in hit:
+                box.label(text="Edit QYSim")
+                column = box.column(align=True)
+                _edit_buttons(column, list(targets.items())[:3])
+                if len(targets) > 3:
+                    column.menu("QY_MT_contact_patterns", icon='DOWNARROW_HLT')
         elif hit.get("crossings"):
             box.label(text="Update Qianyi_DP for highlighting", icon='INFO')
     mem = manager.contact_memory
@@ -481,6 +606,9 @@ classes = (
     RestoreGrabOperator,
     ContactPresetOperator,
     ContactInspectOperator,
+    ContactExitDebugOperator,
+    ContactEditOperator,
+    QY_MT_contact_patterns,
     ContactMemoryOperator,
     LoadSolverDefaultsOperator,
     ImportSolverParametersOperator,

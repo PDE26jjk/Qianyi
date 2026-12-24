@@ -6,6 +6,7 @@ from bpy.types import Panel, Operator, Gizmo, GizmoGroup
 from mathutils import Vector, Quaternion, Matrix
 import gpu
 
+from ..preferences import PACKAGE_NAME
 from ..utilities.console import console_print
 
 
@@ -250,6 +251,11 @@ class QYVR_PT_main(Panel):
     bl_region_type = 'UI'
     bl_category = "QYVR"
     bl_label = "VR"
+
+    @classmethod
+    def poll(cls, context):
+        addon = context.preferences.addons.get(PACKAGE_NAME)
+        return bool(addon and getattr(addon.preferences, "show_vr_panel", False))
 
     def draw(self, context):
         layout = self.layout

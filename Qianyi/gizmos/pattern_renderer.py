@@ -141,7 +141,7 @@ class PatternRenderer(BaseRenderer):
         self.batch_invalid.draw(self.shader)
 
     def draw_instance_edges(self, anchor, rotation, mirror=False, scale=(1, 1),
-                            color=(1.0, 1.0, 1.0, 0.7), thickness=2.0):
+                            *, color, thickness):
 
         if not self.batch_edge:
             self.update_batch_edge(self.pattern.render_points)

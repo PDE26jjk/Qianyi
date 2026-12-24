@@ -5,8 +5,7 @@ from bpy.props import FloatVectorProperty, FloatProperty
 from bpy.types import Context
 from bpy.utils import register_classes_factory
 from mathutils import Vector
-import gpu
-from gpu_extras.batch import batch_for_shader
+from ..gizmos.preview import draw_segments, preview_stroke
 from ._2d_operator_base import Operator2DBase
 from .states.PointSelectionState import PointPickState
 from .states.StatefulOperator import StateOperator, ReturnState
@@ -131,12 +130,11 @@ class NODE_OT_pattern_scale(Operator2DBase, StateOperator):
                 points_line.append(end_p)
                 current_dist += step
             if len(points_line) >= 2:
-                shader = gpu.shader.from_builtin('UNIFORM_COLOR')
-                shader.bind()
-                shader.uniform_float("color", (1.0, 1.0, 1.0, 0.5))
-                batch = batch_for_shader(shader, 'LINES', {"pos": points_line})
-                batch.draw(shader)
-        # 2. 绘制缩放预览轮廓
+                draw_segments(context, points_line)
+        with preview_stroke(context) as (color, width):
+            self._draw_outlines(color, width)
+
+    def _draw_outlines(self, color, width):
         s = self.current_scale_factor
         pivot_location = Vector(self.pivot_location)
         # The preview shows the whole chain: the geometry one member scales is
@@ -150,17 +148,15 @@ class NODE_OT_pattern_scale(Operator2DBase, StateOperator):
                 if ins.global_uuid in self.selected_uuids:
                     orig_anchor = Vector(ins.anchor)
                     new_anchor = pivot_location + (orig_anchor - pivot_location) * s
-                    color = (0.0, 1.0, 1.0, 1.0)
                 else:
                     new_anchor = ins.anchor
-                    color = (0.3, 0.6, 0.1, 1.0)
                 ins.line_renderer.draw_instance_edges(
                     anchor=new_anchor,
                     rotation=ins.rotation,
                     mirror=ins.is_mirror,
                     scale=(s, s),
                     color=color,
-                    thickness=2.0
+                    thickness=width
                 )
 
     def remove_draw_handler(self):

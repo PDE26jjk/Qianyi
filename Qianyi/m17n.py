@@ -2111,6 +2111,76 @@ translations_tuple = (
         ("zh_HANS", "显示纱向", (False, ())),
     ),
     (
+        ("Operator", "Exit Debug View"),
+        (("bpy.types.QMYI_OT_contact_exit_debug",), ()),
+        ("zh_HANS", "关闭调试显示", (False, ())),
+    ),
+    (
+        ("*", "Restore the pattern and viewport display without clearing the check"),
+        (("bpy.types.QMYI_OT_contact_exit_debug",), ()),
+        ("zh_HANS", "恢复检查前的版片和 3D 视图显示，保留检查结果", (False, ())),
+    ),
+    (
+        ("Operator", "Edit Intersecting Vertices"),
+        (("bpy.types.QMYI_OT_contact_edit",), ()),
+        ("zh_HANS", "编辑相交顶点", (False, ())),
+    ),
+    (
+        ("*", "Stop simulation and cache playback and select the marked vertices on QYSim"),
+        (("bpy.types.QMYI_OT_contact_edit",), ()),
+        ("zh_HANS", "停止模拟与缓存回放，进入 QYSim 编辑模式并选中标红顶点", (False, ())),
+    ),
+    (
+        ("*", "Edit QYSim"),
+        (("bpy.types.QY_PT_simulation",), ()),
+        ("zh_HANS", "编辑 QYSim", (False, ())),
+    ),
+    (
+        ("*", "All Intersecting Patterns"),
+        (("bpy.types.QY_MT_contact_patterns",), ()),
+        ("zh_HANS", "全部相交版片", (False, ())),
+    ),
+    (
+        ("*", "Leave Edit Mode to check the updated mesh"),
+        (("bpy.types.QMYI_OT_contact_inspect",), ()),
+        ("zh_HANS", "请退出编辑模式，再检查更新后的网格", (False, ())),
+    ),
+    (
+        ("*", "Mesh or frame changed. Check intersections again"),
+        (("bpy.types.QMYI_OT_contact_edit",), ()),
+        ("zh_HANS", "网格或帧已改变，请重新检查穿插", (False, ())),
+    ),
+    (
+        ("*", "Make this pattern visible and selectable first"),
+        (("bpy.types.QMYI_OT_contact_edit",), ()),
+        ("zh_HANS", "请先让该版片可见并可选", (False, ())),
+    ),
+    (
+        ("*", "The pattern needs an editable, single-user mesh and unlocked QYSim"),
+        (("bpy.types.QMYI_OT_contact_edit",), ()),
+        ("zh_HANS", "版片需要可编辑的单用户网格，并且 QYSim 不能锁定", (False, ())),
+    ),
+    (
+        ("*", "2D Preview Lines"),
+        (("Qianyi/preferences.py",), ()),
+        ("zh_HANS", "2D 操作预览线", (False, ())),
+    ),
+    (
+        ("*", "Preview Line Color"),
+        (("bpy.types.QianyiPreferences.preview_line_color",), ()),
+        ("zh_HANS", "预览线颜色", (False, ())),
+    ),
+    (
+        ("*", "Preview Width (px)"),
+        (("bpy.types.QianyiPreferences.preview_line_width",), ()),
+        ("zh_HANS", "线宽（像素）", (False, ())),
+    ),
+    (
+        ("*", "Show QYVR Panel"),
+        (("bpy.types.QianyiPreferences.show_vr_panel",), ()),
+        ("zh_HANS", "显示 QYVR 面板", (False, ())),
+    ),
+    (
         ("*", "Show only components of this category"),
         (("Qianyi/model/qianyi_project.py:244",), ()),
         ("zh_HANS", "只显示该类别的构件", (False, ())),

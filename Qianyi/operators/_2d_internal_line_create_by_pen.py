@@ -10,6 +10,7 @@ from ..model.internal_line import InternalLine
 from ..model.pattern import Pattern
 from ..model.generator import refuse_generated_edit
 from ..gizmos.moving_curve import MovingCurve
+from ..gizmos.preview import draw_pen_preview
 from ..utilities.console import console
 from ._2d_operator_base import Operator2DBase
 from .states.CurvePenState import CurvePenState
@@ -82,12 +83,7 @@ class NODE_OT_internal_line_create_by_pen(Operator2DBase, StateOperator):
 
         p1state.data_change_cb.append(cb1)
         self._draw_handler = bpy.types.SpaceNodeEditor.draw_handler_add(
-            self._draw_preview, (context, p1state), 'WINDOW', 'POST_VIEW')
-
-    def _draw_preview(self, context, state: CurvePenState):
-        if state.moving_curves:
-            for mc in state.moving_curves:
-                mc.renderer.draw_preview((1, 1, 1, 1), 2)
+            draw_pen_preview, (context, p1state), 'WINDOW', 'POST_VIEW')
 
     def handle_success(self, context: Context, state):
         state: CurvePenState

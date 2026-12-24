@@ -116,6 +116,8 @@ def register_full():
         # so a script can load a scene and capture it headless.
         global_data.renderers_enabled = False
     _register_modules()
+    from .project_library import save_handlers
+    save_handlers(True)
     if release_simulation_before_load not in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.append(release_simulation_before_load)
     if refresh_identities_on_load not in bpy.app.handlers.load_post:
@@ -132,4 +134,6 @@ def unregister_full():
         bpy.app.handlers.load_pre.remove(release_simulation_before_load)
     if refresh_identities_on_load in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(refresh_identities_on_load)
+    from .project_library import save_handlers
+    save_handlers(False)
     _unregister_modules()

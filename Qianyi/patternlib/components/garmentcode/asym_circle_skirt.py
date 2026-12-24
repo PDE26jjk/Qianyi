@@ -13,7 +13,8 @@ from .circle_skirt import _BODY_PARAMS, _DESIGN_PARAMS, circle_length
 from ._common import name_side_edges
 
 COMPONENT_ID = "gc_asym_circle_skirt"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Asymmetric Circle Skirt"
 CATEGORY = "GarmentCode"
 DESCRIPTION = ("GarmentCode AsymmSkirtCircle: a longer front and a shorter back "

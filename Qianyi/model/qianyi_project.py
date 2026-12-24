@@ -8,7 +8,7 @@ from .. import global_data
 from .pattern import Pattern
 
 from .fabric import Fabric
-from .generator import (PatternGenerator, generator_of_pattern,
+from .generator import (LibraryBinding, PatternGenerator, generator_of_pattern,
                         refresh_generators)
 from .model_data import ModelData, define_temp_prop, owner_pattern
 from .sewing import Sewing, calc_sewing_sections
@@ -83,16 +83,23 @@ def section_grid(pattern):
     return tuple(grid)
 
 
+_category_items = {}
+
+
 def library_category_items(self=None, context=None):
     """Categories offered by the pattern library, evaluated when the UI asks."""
     from ..patternlib import registry
 
     items = [("ALL", "All", "Every pattern component")]
     try:
-        categories = sorted({info.category for info in registry.infos()})
+        from ..ui.panels.gc_cache import catalog
+        categories = sorted({info.category for info in registry.infos()} |
+                            {r["category"] for r in catalog(self) if r["category"]})
     except Exception:
         categories = []
-    items.extend((category.upper(), category, "") for category in categories)
+    # Blender's dynamic enum can retain pointers to the returned strings.
+    items.extend(_category_items.setdefault(category, (category.upper(), category, ""))
+                 for category in categories if category and category.upper() != "ALL")
     return items
 
 
@@ -203,6 +210,9 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
         name="fabrics",
         description="The fabrics of this project",
     )
+    component_libraries: bpy.props.CollectionProperty(type=LibraryBinding)
+    applied_sources: bpy.props.StringProperty(default="{}")
+    library_scope: bpy.props.StringProperty(default="ALL")
     generators: bpy.props.CollectionProperty(
         type=PatternGenerator,
         name="generators",
@@ -1200,6 +1210,12 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                 items.extend(edge.spline_points)
             for item in items:  # Drop references while all RNA pointers are still valid.
                 gone.add(item.global_uuid)
+                # Retired curves otherwise retain sampled arrays and GPU batches indefinitely.
+                idx = item.global_idx
+                if 0 <= idx < len(global_data.temp_data):
+                    slot = global_data.temp_data[idx]
+                    if slot.get("uuid") == item.global_uuid:
+                        slot.clear()
                 item.forget_uuid()
             self.sketches.remove(index)
         if drop:

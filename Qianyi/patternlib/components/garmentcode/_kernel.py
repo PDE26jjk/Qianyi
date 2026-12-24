@@ -443,6 +443,7 @@ class Segment:
     p0: Vec2
     p1: Vec2
     curve: Curve
+    dart_leg: bool = False
 
     def reversed(self) -> "Segment":
         if isinstance(self.curve, Bezier):
@@ -451,7 +452,7 @@ class Segment:
             curve = Arc(bulge=-self.curve.bulge)
         else:
             curve = Line()
-        return Segment(self.p1, self.p0, curve)
+        return Segment(self.p1, self.p0, curve, self.dart_leg)
 
 
 def line_segment(p0, p1) -> Segment:
@@ -612,15 +613,13 @@ def split_segment(segment: Segment, fraction: float) -> list[Segment]:
     return [left, right]
 
 
-def insert_notches(segment: Segment, notches, interior) -> list[Segment]:
+def insert_notches(segment: Segment, notches, interior, *, dart=True) -> list[Segment]:
     """Cut V-shaped notches into a segment (straight or curved).
 
     ``notches`` is an iterable of ``(centre_distance, width, depth)`` measured
     along the segment from ``p0``. The apex of each V is pushed towards
     ``interior``. This is the geometric part of GarmentCode's dart/slit
-    insertion: the piece of the base segment between the two notch corners is
-    replaced by two straight edges, exactly like ``cut_into_edge``. The stitch
-    bookkeeping is intentionally not ported.
+    insertion. Only dart legs are marked for closing, never a hem slit.
     """
     total = _ncurve_of(segment).length()
     if total <= 1e-12:
@@ -651,8 +650,8 @@ def insert_notches(segment: Segment, notches, interior) -> list[Segment]:
         if normal @ (np.asarray(interior, dtype=float) - middle) < 0:
             normal = -normal
         apex = tuple(middle + normal * depth)
-        pieces.append(line_segment(corner_a, apex))
-        pieces.append(line_segment(apex, corner_b))
+        pieces.append(Segment(corner_a, apex, Line(), dart))
+        pieces.append(Segment(apex, corner_b, Line(), dart))
         cursor = end
     if cursor < total - 1e-12:
         base = _subsegment(segment, cursor, total)
@@ -674,7 +673,12 @@ def segments_to_gcd_panel(name: str, segments, scale: float = 1.0,
     indexed = list(enumerate(segments))
     # GarmentCode builds panels clockwise; this library requires CCW.
     corners = [(segment.p0[0], segment.p0[1]) for _, segment in indexed]
-    if signed_area(corners) < 0:
+    area = signed_area(corners)
+    if abs(area) < 1e-8:
+        # An annular sector can have collinear corners. The arcs carry its winding.
+        area = signed_area(np.concatenate([seg.curve.sample(seg.p0, seg.p1, 32)[:-1]
+                                           for _, seg in indexed]))
+    if area < 0:
         indexed = [(index, segment.reversed()) for index, segment in reversed(indexed)]
 
     # Deliberate comprehensions: the vertex list and the edge records are
@@ -682,6 +686,7 @@ def segments_to_gcd_panel(name: str, segments, scale: float = 1.0,
     vertices = [(segment.p0[0] * scale, segment.p0[1] * scale) for _, segment in indexed]
     edges = []
     last = len(indexed) - 1
+    leg = 0
     for position, (original_index, segment) in enumerate(indexed):
         curve = segment.curve
         if isinstance(curve, Bezier):
@@ -692,6 +697,9 @@ def segments_to_gcd_panel(name: str, segments, scale: float = 1.0,
         else:
             curve = Line()
         label = "" if not edge_names else edge_names.get(original_index, "")
+        if segment.dart_leg:
+            label = f"dart{leg//2}_{leg%2}"
+            leg += 1
         edges.append(EdgeSpec(position, 0 if position == last else position + 1,
                               curve, label))
     return PatternSpec(name=name, vertices=vertices, edges=edges)

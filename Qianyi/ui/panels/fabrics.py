@@ -23,7 +23,7 @@ class QY_PT_fabrics(NODE_PT_qmyi_base):
             return
         # box = layout.box()
         fabric = None
-        if project.active_fabric_index < len(project.fabrics):
+        if 0 <= project.active_fabric_index < len(project.fabrics):
             fabric = project.fabrics[project.active_fabric_index]
         col = row.column(align=True)
         col.template_list(QY_UL_FabricList.__name__, "Fabrics", project, "fabrics", project, "active_fabric_index",
@@ -83,26 +83,66 @@ class QY_PT_fabricProperty(NODE_PT_qmyi_base):
     bl_order = 1
 
     def draw(self, context):
-        layout = self.layout
         project = get_active_node_tree(context)
-        row = layout.row(align=False)
-        if project is None:
-            return
-        # box = layout.box()
-        fabric = None
-        if project.active_fabric_index < len(project.fabrics):
-            fabric = project.fabrics[project.active_fabric_index]
-        else:
-            return
+        if project is not None and 0 <= project.active_fabric_index < len(project.fabrics):
+            draw_fabric_properties(self.layout, context, project.fabrics[project.active_fabric_index])
 
-        col = row.column(align=True)
 
-        # col.label(text=f"fabric: {fabric.name}")
-        col.prop(fabric, "thickness")
-        col.prop(fabric, "friction")
-        col.prop(fabric, "weight")
-        # Display colour: what the pattern editor fills this fabric's patterns
-        # with in the "Solid" display mode. It is not a simulation parameter.
-        col.prop(fabric, "color")
-        col.prop(fabric, "stretch")
-        col.prop(fabric, "bending")
+def draw_fabric_properties(layout, context, fabric):
+    """Use the same controls for the editor selection and the 3D pattern assignment."""
+    col = layout.column(align=True)
+    col.prop(fabric, "thickness", text="Thickness (mm)")
+    col.prop(fabric, "friction")
+    col.prop(fabric, "weight", text="Mass (g/m²)")
+    # Display colour: what the pattern editor fills this fabric's patterns
+    # with in the "Solid" display mode. It is not a simulation parameter.
+    col.prop(fabric, "color")
+    col.separator()
+    import Qianyi_DP
+    if not getattr(Qianyi_DP, "__fabric_si__", False):
+        col.label(text="Physical mode needs newer QYDP", icon="INFO")
+    col.prop(fabric, "physical")
+    solver = context.scene.qmyi.solver
+    if not fabric.physical:
+        col.label(text="Membrane multipliers")
+        for i, key in enumerate(("Weft", "Warp", "Shear")):  # One scalar per material direction.
+            col.prop(fabric, "stretch", index=i, text=key)
+        col.label(text="Hinge multipliers")
+        for i, key in enumerate(("Along weft", "Along warp", "Shared offset")):
+            col.prop(fabric, "bending", index=i, text=key)
+        col.operator("qmyi.convert_fabric", icon="ARROW_LEFTRIGHT").fabric_uuid = fabric.global_uuid
+        return
+    if int(solver.constitutive_model_planar) != 1 or int(solver.bending_model) == 0:
+        col.label(text="Requires FEM_BW + GN or AOGS", icon="ERROR")
+    col.row(align=True).prop(fabric, "fabric_view", expand=True)
+    col.separator()
+    if fabric.fabric_view == "DESIGN":
+        col.prop(fabric, "stretch_weft", slider=True)
+        col.prop(fabric, "stretch_warp", slider=True)
+        col.prop(fabric, "shear_resistance", slider=True)
+        col.separator()
+        col.prop(fabric, "bend_weft", slider=True)
+        col.prop(fabric, "bend_warp", slider=True)
+        col.label(text="Higher values resist deformation", icon="INFO")
+        u, v, shear = fabric.membrane_n_m
+        if (not 10. <= min(u, v) <= max(u, v) <= 100000. or not 1. <= shear <= 10000.
+                or min(fabric.flexural_unm) < .029999 or max(fabric.flexural_unm) > 30000.):
+            col.label(text="Outside slider range. Use Units", icon="ERROR")
+    elif fabric.fabric_view == "SI":
+        col.label(text="Membrane (N/m)")
+        for i, key in enumerate(("Warp", "Weft", "Shear")):  # Each component has its own units.
+            col.prop(fabric, "membrane_n_m", index=i, text=key)
+        col.separator()
+        col.label(text="Bending (µN·m)")
+        for i, key in enumerate(("Warp", "Weft")):
+            col.prop(fabric, "flexural_unm", index=i, text=key)
+    else:
+        col.label(text="Nominal stretch at 10 N/m (%)")
+        col.prop(fabric, "warp_extension")
+        col.prop(fabric, "weft_extension")
+        col.prop(fabric, "membrane_n_m", index=2, text="Shear (N/m)")
+        col.separator()
+        col.label(text="Bending length (mm)")
+        col.prop(fabric, "warp_length")
+        col.prop(fabric, "weft_length")
+        col.label(text="Longer bends less", icon="INFO")

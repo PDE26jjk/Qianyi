@@ -4,6 +4,15 @@ Follow [Loading it](agent-api.md#loading-it) to resolve the installed extension.
 Start with `qyapi.capabilities()` and `qyapi.state()`. Record the engine path,
 version and supported fields. Use `help("runs")` and `help("errors")` offline.
 
+## Interpret the drafting request first
+
+Inspect the current project and [choose an authoring workflow](agent-api.md#choose-how-to-make-a-pattern).
+For a one-off piece, create an ordinary panel. When the user points to an existing
+piece, edit it in place and check its shared geometry and seams. Reserve project
+components for reusable definitions or user-adjustable controls. An existing
+generator can often be tuned directly. Ask before breaking links or starting
+simulation. The fitting example below assumes simulation was requested.
+
 ## Reproducible example
 
 Run from the repository root with Blender 5.2 and a compatible CUDA engine on

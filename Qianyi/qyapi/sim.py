@@ -118,7 +118,8 @@ def _input_key():
             key += (p.global_uuid, p.project.rest_revision, p.mesh_signature, p.mesh_pending, p.granularity,
                     p.simulation_state, p.stiffness_scale if p.simulation_state == "STIFFENED" else 1.,
                     p.pressure, p.grain_dir, p.collision_layer, f.weight, f.friction, f.thickness,
-                    tuple(f.stretch), tuple(f.bending))
+                    tuple(f.stretch), tuple(f.bending), f.physical,
+                    tuple(f.membrane_n_m), tuple(f.flexural_unm))
         else:
             evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
             triangles = np.empty(len(evaluated.loop_triangles)*3, np.int32)

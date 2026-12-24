@@ -69,7 +69,8 @@ duplicate names. The working file retains the drape, UVs and constraints.
 | Path | Vertices in mm, ordered directed edges. Outline ID is outline. Internal paths default open. Set closed for loops and hole for a cutout. |
 | Edge | ends indexes path vertices from zero. Optional label, sewable (true), kind (straight, bezier or spline), two absolute handles and types (FREE for Bezier, otherwise VECTOR), ordered interpolation points for a spline. |
 | Pattern | Sketch and fabric IDs, mirror (false), anchor_mm ([0,0]), rotation_rad and grain_dir_rad (0), granularity_mm (20), collision_layer and pressure_pa (0), simulation_state (SIMULATE), stiffness_scale (1). Optional matrix_world is the effective affine placement, row-major, translation in metres. |
-| Fabric | weight (100 g/m²), thickness (0.1 mm), friction (0.03), stretch and bending ([1,1,1]), color ([0.85,0.85,0.9]). |
+| Fabric | weight (100 g/m²), thickness (0.1 mm), friction (0.03), legacy stretch and bending ([1,1,1]), color ([0.85,0.85,0.9]). |
+| Optional physical fabric | `physical` selects absolute units (default false). Include this flag when storing `membrane_n_m` (warp, weft, shear, 1 to 1e7 N/m) or `flexural_unm` (warp, weft, 1e-6 to 1e9 µN m). Both sets of values may be saved for switching. The nominal warp arrow follows the design grain angle plus π/2. |
 | Seam | Two instance sides a and b with ordered spans, optional RGB color. Start and end are [edge ID, normalized arc fraction]. Reverse defaults false. Only closed paths wrap. |
 
 Compare resolved graphs by ID mappings, never by display name. Use absolute tolerances of 0.001 mm for control coordinates and 0.000001 m for positions, and 0.000001 for fractions and angles in representative human-scale garments. Check direction and topology exactly. Large coordinates may exceed Blender single-precision accuracy.

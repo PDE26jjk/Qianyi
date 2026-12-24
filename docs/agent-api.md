@@ -6,6 +6,28 @@ internals. This file mirrors what the module itself documents: a client that can
 only run Python can read the same text with `print(qyapi.help())` and
 `qyapi.help("<topic>")`.
 
+## Choose how to make a pattern
+
+A request to make a pattern can mean drawing a new piece, altering an existing
+piece or building a reusable generator. Start with `qyapi.state()` and
+`qyapi.patterns.list(project=...)`. Use the user's target and requested result
+to choose the workflow. A dimension or a pleat count alone is not a request
+for a component library.
+
+| User intent | Action |
+| --- | --- |
+| "Add a 120 × 80 mm pocket" | Create an ordinary editable panel with `patterns.create` or `patterns.create_from_spec`. Use `patterns.create_many` for a batch. Add lines and seams as requested. |
+| "Make this pocket 20 mm deeper" | Inspect `patterns.get` and `patterns.export_spec`. Check the shared sketch, mirrors, symmetry and attached seams. Edit the named piece in place with `patterns.set_point`, `patterns.update_spec` for unchanged topology, or a suitable editing operation. Preserve existing placement, material and compatible attachments. |
+| "Let me change the pleat count later" | Look for a suitable existing generator or component. Use `generators.set_params` for one instance. For a reusable definition follow [GC Library](project-library.md). Preview a source revision before updating all linked instances in the target project. |
+
+If the target is unclear and the alternatives would change different pieces or
+links, ask which result the user wants. Do not replace a panel, detach a shared
+sketch or generator, create a library or change a shared definition just because
+the task mentions a pattern. If a parameter cannot express a requested change,
+explain the scope of revising the source versus detaching before breaking a link.
+Verify the edited outlines and seam correspondence. Offer 3D placement separately
+and ask before starting simulation.
+
 ## Loading it
 
 ```python
@@ -102,7 +124,8 @@ simulation always test before they use an outline.
 | `qyapi.projects.remove(name)` | name | what was removed, and what went with it |
 | `qyapi.projects.fabrics(project=None)` | - | every fabric: weight (g/m²), thickness (mm), friction, stretch, bending, colour, and the patterns that wear it |
 | `qyapi.projects.fabric(name, project=None)` | fabric name | one fabric, the same fields |
-| `qyapi.projects.set_fabric(name, weight=None, thickness=None, friction=None, stretch=None, bending=None, color=None)` | the properties to change | the fabric, with what changed |
+| `qyapi.projects.set_fabric(name, **fields)` | legacy scales or physical coefficients | the fabric, with the stored changes |
+| `qyapi.projects.convert_fabric(name, project=None)` | existing fabric | equivalent physical coefficients for the current legacy FEM and bending scales |
 
 A project is addressed by the add-on's own name, which is also the name the
 editor's Project panel draws. Creating one by hand is three steps a caller cannot
@@ -390,12 +413,57 @@ data = qyapi.data.mesh.read("Front", fields=["edges", "angles", "compress"])
   also affect an unrelated internal hinge is refused. Use an outline for A
   when sewing an outline to an internal path. Conflicting edge assignments
   are diagnosed on resolution before engine binding.
-- Use PDNewton with discrete-shell GN or AOGS for folds. The spring model
+- Authored fold angles and shortening use shared QYDP geometry inputs.
+  For folds choose discrete-shell GN or AOGS. IBM quadratic accepts shortening
+  alone and cannot use nonzero fold angles. XPBD uses a dihedral constraint
+  for either discrete-shell selection. Solver dynamics and stability differ.
+  Prefer PDNewton for clothing. XPBD and Explicit are experimental.
+- The spring model
   changes an edge's rest length directly. FEM_BW scales the whole rest
   triangle by the mean of its three edge factors. A 10% request on one edge
   scales an isolated triangle uniformly by about 0.9667. Physical edge length
   depends on neighboring fabric and constraints. See the
   [verification notes](../openspec/changes/edge-seam-rest-shape/verification.md).
+
+## Physical fabrics
+
+Inspect `qyapi.projects.fabric(name)` before editing. The active model is selected by
+`physical`. Old files and the project seed fabric retain their multiplier inputs.
+The Fabric panel's Add button creates a physical fabric on a compatible backend
+with FEM_BW and GN or AOGS. Use Match current stiffness on an old fabric to
+translate its current response coefficients, or enable Physical fabric to use
+the separately stored physical values.
+
+```python
+f = qyapi.projects.set_fabric("Default Fabric", weight=100.,
+                              membrane_n_m=[1000., 500., 100.],
+                              flexural_unm=[50., 25.])
+print(f["extension_pct"], f["bending_length_mm"])
+```
+
+- API order is warp, weft, then shear for the membrane. Bending takes warp and
+  weft in micro-newton metres. Warp follows the drawn grain arrow, initially
+  vertical. The solver receives the arrow angle in radians and bending in N m.
+- Design exposes five relative resistance sliders. Larger values resist deformation.
+  Each is logarithmic. The 0 to 100 spans are 10 to 100000 N/m for stretch, 1 to
+  10000 N/m for shear and 0.03 to 30000 µN m for bending. Values outside this
+  range remain intact until a slider edit. These scales are specific to Qianyi.
+- Swatch shows nominal small-strain extension at 10 N/m (percent = 1000 / modulus)
+  and bending length in mm (100 times the cube root of rigidity in µN m divided
+  by the product of 9.80665 and mass in g/m²). Units edits the coefficients directly.
+  Bending length is a derived characteristic length, not tip displacement.
+- Any physical coefficient switches the API to physical mode. Legacy stretch or
+  bending selects multiplier mode. Pass just one family in a call. A switch alone
+  recovers the values stored for that mode. Out-of-range inputs are rejected.
+  Conversion uses the current scene scale and cannot match a disabled or zero
+  coefficient. Global legacy stiffness values do not scale physical materials.
+  Stiffened panels still scale both families. Prepare again after changes.
+- With permission to simulate, use `qyapi.sim.prepare(preset="fabric_swatch")`
+  on a separate swatch to check material behavior. This uses a 1 ms PDNewton
+  step and a higher PCG budget without saving the preset to the scene. Load,
+  constraints, time step, iteration budget and triangulation affect results.
+  See the [cantilever test overview](https://store.astm.org/standards/d1388)
+  for the distinction between bending length and flexural rigidity.
 
 ## Generators
 
@@ -420,15 +488,18 @@ nearest bound.
 
 The report also carries `simulation_before` and `simulation_carried`: the mesh
 stage interpolates a pattern's previous simulated positions onto the new mesh, so
-after changing parameters of patterns that have been simulated, the positions come
-with it and the result is usually off its rest pose. That is the case to settle
-with a few simulation frames (`qyapi.sim.prepare()` then `qyapi.sim.step(n)`).
+after a parameter change the result may be off its rest pose. Ask before
+settling it with simulation (`qyapi.sim.prepare()` then `qyapi.sim.step(n)`).
 
 ## Components
 
+See [GC Library](project-library.md) for multi-library binding, scaffolding, source review,
+batch reload and optional 3D placement. Announce a new library path and purpose before
+creation. Ask when the destination is ambiguous. Ask before simulation.
+
 | Call | Arguments | Returns |
 | --- | --- | --- |
-| `qyapi.components.list()` | - | every component with its parameter schema |
+| `qyapi.components.list(project=None)` | optional project | installed components and the named project catalog |
 | `qyapi.components.info(component_id)` | id | one component's entry |
 | `qyapi.components.build(component_id, params=None)` | parameter map | the outlines, the edge labels and the outline check |
 | `qyapi.components.reload()` | - | re-reads the user component folders |
@@ -853,13 +924,11 @@ step.
 ## Deliberately not offered
 
 * No entry point opens a menu, a popup or a file browser.
-* No entry point writes component code or turns a parameter into a UI control;
-  that is the next change. `components.build()` is what to use meanwhile.
-  * Each side belongs to one pattern. Use `sewings.add_span`, `sewings.move_span`
+* Each side belongs to one pattern. Use `sewings.add_span`, `sewings.move_span`
     and `sewings.remove_span` for ordered runs on that pattern.
 * No measurement source: every parameter is a number the caller supplies.
-* No automatic arrangement: nothing puts a garment on a body or lines two panels
-  up for a seam. Placing the panels is the caller's job - see Placement for the
+* No automatic avatar fitting. Some components provide an optional initial guide
+  through `generators.arrange()`. See Placement for the
   two things that make it work (the mesh object's transform, and the shape key
   the run starts from) and for the switches that show whether it went wrong.
 * No gesture tool: the pattern pen, the internal-line pen, the sewing tool, box

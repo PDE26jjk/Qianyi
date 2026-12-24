@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
 from . import _address as address
@@ -33,7 +35,20 @@ def create(component_id, params=None, name=None, project=None):
     """Add a generator for a component and build its patterns."""
     from . import components
 
+    from .. import project_library as lib
+    requested_project = project
     project = address.project_or_refuse(project)
+    component_id = lib.qualify(project, component_id)
+    if component_id.startswith("global:"):
+        component_id = component_id[7:]
+    elif ":" in component_id:
+        from ..project_generation import create as create_linked
+        project = lib.target(requested_project)
+        if name and any(g.name == name for g in project.generators):
+            raise QyapiError("Generator name is in use")
+        gen = create_linked(project, component_id, params or {}, name)
+        address.write_done(f"add generator {gen.name}")
+        return get(gen.name, project.name)
     from ..patternlib import registry
 
     components._ensure_registered()
@@ -69,12 +84,16 @@ def set_params(name, params, project=None):
                          (f"parameters: {', '.join(sorted(known))}",))
     patterns = generator_model.generator_patterns(project, generator)
     before = _simulation_state(patterns)
-    generator.suppress_rebuild = True
-    try:
-        generator.set_values(values)
-    finally:
-        generator.suppress_rebuild = False
-    report = generator_model.apply_generator(project, generator)
+    if ":" in generator.component_id or generator.managed_digest:
+        from ..project_generation import tune
+        report = tune(project, generator, {**generator.values(), **values})
+    else:
+        generator.suppress_rebuild = True
+        try:
+            generator.set_values(values)
+        finally:
+            generator.suppress_rebuild = False
+        report = generator_model.apply_generator(project, generator)
     if report.get("error"):
         raise QyapiError(f"the rebuild failed: {report['error']}",
                          ("the patterns were left as they were",))
@@ -160,6 +179,7 @@ def _entry(project, generator):
     return {
         "name": generator.name,
         "component": generator.component_id,
+        "revision": json.loads(project.applied_sources).get(generator.component_id, {}).get("revision"),
         "version": int(generator.version),
         "parameters": {param.key: param.value() for param in generator.params},
         "parameter_table": [{
@@ -213,3 +233,12 @@ def _named_report(project, generator, report):
     report["degenerate_pattern_names"] = degenerate
     report["stale_meshes"] = sorted(set(invalid) | set(degenerate) | set(pending))
     return report
+
+
+@address.authoring
+def arrange(name, project=None):
+    """Explicitly use the component's initial 3D pose. Never start simulation."""
+    from ..project_generation import arrange as apply_pose
+    from ..project_library import target
+    tree = target(project)
+    return apply_pose(tree, _generator_or_refuse(tree, name))

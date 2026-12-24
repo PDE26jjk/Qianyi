@@ -11,7 +11,8 @@ from ..model.qianyi_project import create_project_tree, get_unique_name
 from . import _address as addr, refs, sim, projects
 from .errors import QyapiError
 
-_FABRIC = ("weight", "thickness", "friction", "stretch", "bending", "color")
+_FABRIC = ("weight", "thickness", "friction", "stretch", "bending", "color",
+           "physical", "membrane_n_m", "flexural_unm")
 _FIELDS = {"mirror":"is_mirror", "anchor_mm":"anchor", "rotation_rad":"rotation",
            "grain_dir_rad":"grain_dir", "granularity_mm":"granularity",
            "pressure_pa":"pressure", "collision_layer":"collision_layer",
@@ -317,6 +318,9 @@ def export_spec(project=None):
         fabrics[f.global_uuid] = row["id"]
         row.update(name=f.name, weight=f.weight, thickness=f.thickness, friction=f.friction,
                    stretch=list(f.stretch), bending=list(f.bending), color=list(f.color))
+        if f.physical or f.is_property_set("membrane_n_m") or f.is_property_set("flexural_unm"):
+            row.update(physical=f.physical, membrane_n_m=list(f.membrane_n_m),
+                       flexural_unm=list(f.flexural_unm))
         doc["fabrics"].append(row)
     index, seen = {}, set()
     for p in tree.patterns:  # Each instance owns its own placement.

@@ -25,6 +25,10 @@ from .utilities.console import console
 
 def create_generator(project, component_id: str, params: dict | None = None) -> PatternGenerator:
     """Add a generator for ``component_id`` to the project and build it."""
+    if ":" in component_id or (registry.info(component_id).source == "builtin"
+                               and getattr(registry.get(component_id), "MANAGED_SEAMS", False)):
+        from .project_generation import create
+        return create(project, component_id, params or {})
     info = registry.info(component_id)
     generator = project.generators.add()
     generator.component_id = component_id
@@ -146,6 +150,9 @@ def apply_generator(project, generator) -> dict:
     (and every sewing pointing at them) keep their identity. patterns the
     component no longer produces are removed.
     """
+    if ":" in generator.component_id or generator.managed_digest:
+        from .project_generation import tune
+        return tune(project, generator, generator.values())
     if generator.applying:
         return {"skipped": True}
 
@@ -473,6 +480,10 @@ def _remove_generator(project, generator) -> None:
     index = generator.get_index()
     if index is None or index < 0 or index >= len(project.generators):
         return
+    for seam in project.sewings:  # Detached seams become ordinary user data.
+        if seam.generated_by == generator.global_uuid:
+            seam.generated_by, seam.generated_key = -1, ""
+    generator.forget_uuid()
     project.generators.remove(index)
     refresh_generators(project)
     project.active_generator_index = max(0, min(project.active_generator_index,

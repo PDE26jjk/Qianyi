@@ -31,7 +31,8 @@ _DESIGN_PARAMS = {
 }
 
 COMPONENT_ID = "gc_circle_skirt"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Circle Skirt"
 CATEGORY = "GarmentCode"
 DESCRIPTION = "GarmentCode SkirtCircle: symmetric front and back circle-skirt panels."

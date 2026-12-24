@@ -77,6 +77,19 @@ def round_trip(folder):
     assert not mesh.status("left")["pending"]
     refused("INVALID_REST_SHAPE", api.sim.prepare, parameters={"bending_model": 0})
     run = check_pairs()
+    # The material arrays are a property of the final grid, independent of solver choice.
+    from qmyi.model.solver_params import SOLVERS
+    from qmyi.simulation.simulation_manager import build_scene_payload
+    for solver in SOLVERS:  # Compare frontend payloads without starting another engine.
+        entries, rows = build_scene_payload(ensure_shape_keys=False, solver=solver,
+                                            parameters={"bending_model": 2})
+        assert len(rows) == 1 and len(entries) == 2
+        for entry in entries:  # Different mesh edge orders and seam sides.
+            name = entry["obj"].qmyi_simulation_props.pattern.name
+            expected = mesh.read(name, ["angles", "compress"])
+            for field in ("angles", "compress"):
+                np.testing.assert_array_equal(entry.get(field, np.zeros_like(expected[field])),
+                                              expected[field])
     cap = scene_capture.collect(solver=run["solver"], parameters=run["parameters"])
     scene_package.write(cap, folder)
     assert not scene_package.compare(cap, scene_package.read(folder))

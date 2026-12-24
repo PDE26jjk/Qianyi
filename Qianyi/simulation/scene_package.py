@@ -25,7 +25,8 @@ Layout of a package directory
       counts, ``world_matrix`` (row-major, 16 floats), ``collision_layer``,
       ``mass``, and for cloth ``grain_dir``, ``granularity``, ``thickness``,
       ``friction``, ``stretch``, ``bending``, ``simulation_state``,
-      ``stiffness_scale``, optional signed ``pressure`` (Pa, after reflection
+      ``stiffness_scale``, optional ``membrane_n_m`` (warp, weft, shear in N/m)
+      and ``flexural_nm`` (warp, weft in N m) after scaling, optional signed ``pressure`` (Pa, after reflection
       correction) and the fixed/attached vertex counts. ``array_keys`` names
       the arrays that belong to it.
     - ``sewings``: one entry per sewing chain, with ``patterns`` (the two cloth

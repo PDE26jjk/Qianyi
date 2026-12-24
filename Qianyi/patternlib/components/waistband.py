@@ -6,7 +6,8 @@ from ..curves import Bezier, Line
 from ..spec import EdgeSpec, PatternSpec
 
 COMPONENT_ID = "waistband"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "Waistband"
 CATEGORY = "Bands"
 DESCRIPTION = "Front and back band patterns sized from the waist length."
@@ -58,3 +59,7 @@ def build(params: dict) -> list[PatternSpec]:
         _band("band_front", half, height, curve),
         _band("band_back", half, height, curve),
     ]
+
+
+def seams(params, panels):
+    return [("band_front", side, "band_back", side) for side in ("side_left", "side_right")]

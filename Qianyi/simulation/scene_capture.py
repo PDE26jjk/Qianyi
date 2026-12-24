@@ -74,6 +74,9 @@ def _object_json(entry, index, arrays):
             "fixed_vertex_count": int(np.count_nonzero(entry['fixed_vertices'])),
             "attached_vertex_count": int(np.count_nonzero(entry['attached_vertices'])),
         })
+        if "membrane_n_m" in entry:
+            data["membrane_n_m"] = entry["membrane_n_m"].tolist()
+            data["flexural_nm"] = entry["flexural_nm"].tolist()
         if 'pressure' in entry:
             data["pressure"] = float(entry["pressure"])
     return data

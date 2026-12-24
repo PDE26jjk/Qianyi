@@ -230,6 +230,57 @@ class LandingTests(unittest.TestCase):
         self.assertEqual(preview.to_pixels(image).shape, (32 * 32 * 4,))
 
 
+class ProjectComponentTests(unittest.TestCase):
+    def setUp(self):
+        from types import ModuleType
+        from patternlib import spec
+        self.module = ModuleType("knife_pleats")
+        self.module.qy = spec
+        source = LIB_DIR / "templates" / "knife_pleats.txt"
+        exec(compile(source.read_text(), str(source), "exec"), self.module.__dict__)
+
+    def build(self, **values):
+        return component.build_project("skirt", self.module, values)
+
+    def test_adjustments(self):
+        for values, width, height in [({}, 1200, 600), (dict(waist=800), 1280, 600),
+                                      (dict(height=530), 1200, 530), (dict(depth=12), 1296, 600)]:
+            skirt = self.build(**values)
+            self.assertEqual(skirt, self.build(**values))
+            np.testing.assert_allclose(np.ptp(skirt.patterns[0].vertices, axis=0), [width, height])
+            np.testing.assert_allclose(np.ptp(skirt.patterns[1].vertices, axis=0),
+                                       [values.get("waist", 720), 35])
+            self.assertEqual(len(skirt.patterns[0].folds), 48)
+            self.assertEqual([r.edge for r in skirt.seams[0].a[:4]], ["top0", "top3", "top4", "top7"])
+            self.assertTrue(all(r.start > r.end for r in skirt.seams[0].a))
+            self.assertGreater(len(np.unique(preview.render_component(skirt).reshape(-1, 4), axis=0)), 3)
+        with self.assertRaisesRegex(ValueError, "spacing"):
+            self.build(depth=9)
+        with self.assertRaisesRegex(ValueError, "Pitch"):
+            self.build(count=96)
+        with self.assertRaisesRegex(ValueError, "count"):
+            self.build(count=20.5)
+
+    def test_portable_pleats(self):
+        from patternlib.garment import GarmentSpec
+        doc = GarmentSpec.from_component(self.build()).to_dict()
+        self.assertEqual(doc["patterns"][0]["granularity_mm"], 5.)
+        self.assertEqual(len(doc["sketches"][0]["internal_lines"]), 48)
+        self.assertEqual(doc["sketches"][0]["internal_lines"][1]["edges"][0]["fold_angle_rad"], -2.5)
+        self.assertEqual(len(doc["sewings"][0]["a"]["spans"]), 48)
+
+    def test_invalid_keys(self):
+        from patternlib.spec import Seam, Span
+        pattern = self.build().patterns[0]
+        pattern.folds.append(pattern.folds[0])
+        with self.assertRaisesRegex(ValueError, "duplicate fold"):
+            finalize_pattern(pattern)
+        for bad in (Span("missing"), Span("left", 1, 1), Span("left", -1, 0)):
+            self.module.seams = lambda *_: [Seam("x", "Skirt", [bad], "Band", [Span("right")])]
+            with self.assertRaisesRegex(ValueError, "invalid span"):
+                self.build()
+
+
 def _bezier_point(points, t):
     p0, c1, c2, p1 = points
     s = 1.0 - t

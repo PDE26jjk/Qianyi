@@ -340,6 +340,8 @@ def refresh_all_uuids():
 def _sketch_geometry_signature(sketch):
     """Return a cheap identity for the authored curves a renderer displays."""
     digest = hashlib.blake2b(digest_size=16, person=b"QY-render-v1")
+    # A regenerated sketch may have identical curves but different renderer owners.
+    digest.update(str(sketch.global_uuid).encode("ascii"))
     for vertex in sketch.vertices:
         digest.update(np.ascontiguousarray(np.asarray(vertex.co, dtype="<f8")).tobytes())
     for chain in (sketch, *sketch.internal_lines):

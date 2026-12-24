@@ -6,11 +6,13 @@ ported.
 
 from __future__ import annotations
 
-from ._common import lerp, name_side_edges
+from ._common import lerp
+from ._assembly import skirt_sides
 from .skirt_panel import skirt_pattern_spec
 
 COMPONENT_ID = "gc_skirt_2"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Two-Panel Skirt"
 CATEGORY = "GarmentCode"
 DESCRIPTION = "GarmentCode Skirt2: front and back flared skirt panels."
@@ -66,9 +68,9 @@ def build(params: dict):
     bottom_cut = float(params["bottom_cut"]) * skirt_length
 
     return [
-        name_side_edges(skirt_pattern_spec("skirt_front", adjusted_waist - adjusted_back_waist,
+        skirt_sides(skirt_pattern_spec("skirt_front", adjusted_waist - adjusted_back_waist,
                                          length, ruffle, flare, bottom_cut)),
-        name_side_edges(skirt_pattern_spec("skirt_back", adjusted_back_waist,
+        skirt_sides(skirt_pattern_spec("skirt_back", adjusted_back_waist,
                                          length, ruffle, flare, bottom_cut)),
     ]
 

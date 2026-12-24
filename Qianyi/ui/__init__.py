@@ -1,7 +1,7 @@
 import bpy
 
 from .header import header_append, header_prepend
-from .menus import NODE_MT_CustomMenu, NODE_MT_qmyi_corner
+from .menus import NODE_MT_qmyi_pattern, NODE_MT_qmyi_corner
 from .panels.entities import QY_PT_qmyi_entities
 from .panels.fabrics import QY_UL_FabricList, QY_PT_fabricProperty, QY_PT_fabrics
 from .panels.in_out import NODE_PT_qmyi_in_out
@@ -19,7 +19,7 @@ from .panels_3d import simulation_params
 from .panels_3d.overlays import QY_PT_view3d_overlays
 
 classes = [
-    NODE_MT_CustomMenu,
+    NODE_MT_qmyi_pattern,
     NODE_MT_qmyi_corner,
     QY_UL_ProjectList,
     QY_PT_qmyi_projects,
@@ -53,12 +53,16 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
 
+    from .panels import gc_cache
+    gc_cache.setup(True)
     bpy.types.NODE_HT_header.append(header_append)
     bpy.types.NODE_MT_editor_menus.append(header_prepend)
     # bpy.types.NODE_PT_active_node_generic.append(node_info_append)
 
 
 def unregister():
+    from .panels import gc_cache
+    gc_cache.setup(False)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
 

@@ -8,6 +8,8 @@ The optional ``style_side_cut`` is not ported (its default is disabled).
 
 from __future__ import annotations
 
+from ._assembly import darts
+
 import math
 
 from ._common import CM_TO_MM, lerp
@@ -15,7 +17,8 @@ from ._kernel import (curve_from_tangents, insert_notches, line_segment,
                       quad_segment, segments_to_gcd_panel, split_segment)
 
 COMPONENT_ID = "gc_pencil_skirt"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Pencil Skirt"
 CATEGORY = "GarmentCode"
 DESCRIPTION = ("GarmentCode PencilSkirt: fitted front and back panels with "
@@ -143,7 +146,7 @@ def _fitted_panel(name, body_hips, hip_inclination, waist, hips, hips_depth, len
     if slit > 0.0:
         bottom_length = math.dist(f, a)
         parts["bottom"] = insert_notches(
-            parts["bottom"][0], [(bottom_length / 2.0, 2.0, slit * length)], interior)
+            parts["bottom"][0], [(bottom_length / 2.0, 2.0, slit * length)], interior, dart=False)
 
     # Side slits only add a vertex on the side edge; they do not change shape.
     if left_slit > 0.0:
@@ -162,13 +165,13 @@ def _fitted_panel(name, body_hips, hip_inclination, waist, hips, hips_depth, len
         pieces = parts[key]
         for position, segment in enumerate(pieces):
             segments.append(segment)
-            if key == "right_bottom" and position == 0:
+            if key == "right_bottom" and position == len(pieces) - 1:
                 edge_names[index] = "right_lower"
             elif key == "right_top":
                 edge_names[index] = "right_upper"
             elif key == "left_top":
                 edge_names[index] = "left_upper"
-            elif key == "left_bottom" and position == len(pieces) - 1:
+            elif key == "left_bottom" and position == 0:
                 edge_names[index] = "left_lower"
             index += 1
     return segments_to_gcd_panel(name, segments, scale=CM_TO_MM, edge_names=edge_names)
@@ -181,7 +184,7 @@ def seams(params: dict, panels):
         ("skirt_front", "right_upper", "skirt_back", "right_upper"),
         ("skirt_front", "left_upper", "skirt_back", "left_upper"),
         ("skirt_front", "left_lower", "skirt_back", "left_lower"),
-    ]
+    ] + darts(panels)
 
 
 def build(params: dict):

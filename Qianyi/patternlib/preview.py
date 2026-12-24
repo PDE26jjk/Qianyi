@@ -55,3 +55,31 @@ def _dilate(mask: np.ndarray) -> np.ndarray:
 def to_pixels(image: np.ndarray) -> np.ndarray:
     """Flatten to the (N,) float sequence a Blender image expects."""
     return np.asarray(image, dtype=np.float32).reshape(-1)
+
+
+def render_component(spec, size=128):
+    """Stack panels at one scale and distinguish mountain and valley folds."""
+    from .land import land_pattern
+    image = np.tile(BACKGROUND, (size, size, 1))
+    curves = []
+    y = width = 0.
+    bounds = [landed_boundary(land_pattern(p), 32) for p in spec.patterns]
+    gap = max(np.ptp(b, axis=0).max() for b in bounds) * .07
+    for panel, outline in zip(spec.patterns, bounds):  # One placement per distinct output.
+        offset = [0., y] - outline.min(axis=0)
+        width = max(width, np.ptp(outline[:, 0]))
+        curves.append((np.vstack((outline, outline[:1])) + offset, OUTLINE))
+        for f in panel.folds:
+            color = (1., .54, .16, 1.) if f.angle > 0 else (.2, .75, 1., 1.)
+            curves.append((np.asarray(f.points) + offset, color))
+        y += np.ptp(outline[:, 1]) + gap
+    extent = np.array((width, y-gap))
+    scale = .88*size/max(1e-6, extent.max())
+    for line, color in curves:  # Rasterize a complete polyline with one vectorized scatter.
+        pts = (line - .5*extent)*scale + .5*size
+        delta = np.diff(pts, axis=0)
+        steps = max(2, int(np.ceil(np.abs(delta).max())) + 1)
+        xy = pts[:-1, None, :] + delta[:, None, :]*np.linspace(0, 1, steps)[None, :, None]
+        x, y = np.clip(np.rint(xy.reshape(-1, 2)).astype(int).T, 0, size-1)
+        image[y, x] = color
+    return image

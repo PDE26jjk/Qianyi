@@ -1,26 +1,21 @@
 from bpy.types import Menu
 
-from ..declarations import Operators
+from ..declarations import Operators, WorkSpaceTools
 
-# TODO 完善各种右键菜单、快捷键等
-class NODE_MT_CustomMenu(Menu):
-    """自定义节点工具菜单"""
 
-    bl_label = "自定义工具"
-    bl_idname = "NODE_MT_custom_menu"
+class NODE_MT_qmyi_pattern(Menu):
+    bl_label = "Create Pattern"
+    bl_idname = "NODE_MT_qmyi_pattern"
 
     def draw(self, context):
         layout = self.layout
-
-        # 添加菜单项
-        layout.operator(Operators.ConvertCurve, icon='PLUGIN')
-
-        # 添加分隔线
+        layout.operator_context = 'INVOKE_REGION_WIN'
+        layout.operator("wm.tool_set_by_id", text="Rectangle Pattern",
+                        icon='MESH_PLANE').name = WorkSpaceTools.AddPoly.value
+        layout.operator("wm.tool_set_by_id", text="Pattern Pen",
+                        icon='GREASEPENCIL').name = WorkSpaceTools.PatternPen.value
         layout.separator()
-        #
-        # # 添加更多工具
-        # layout.operator("node.select_all", text="全选节点").action = 'SELECT'
-        # layout.operator("node.select_all", text="取消全选").action = 'DESELECT'
+        layout.operator(Operators.ConvertCurve, icon='CURVE_BEZCURVE')
 
 
 class NODE_MT_qmyi_corner(Menu):

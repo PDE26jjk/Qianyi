@@ -15,22 +15,18 @@ from bpy.types import Operator, Context
 
 
 class NODE_OT_add_poly(Operator, StateOperator):
-    """添加多边形"""
+    """Pick opposite corners of a new rectangular pattern"""
     bl_idname = Operators.AddPoly
-    bl_label = "添加多边形"
+    bl_label = "Rectangle Pattern"
     bl_options = {'REGISTER', 'UNDO'}
 
-    # location: FloatVectorProperty(
-    #     name="位置",
-    #     subtype="XYZ",
-    #     size=2,
-    #     default=(0.0, 0.0),
-    # )
     @classmethod
     def poll(cls, context: Context):
         return get_active_node_tree(context) is not None
 
     def setup_state_machine(self, context):
+        from ..model.qianyi_data import ensure_edit_mode
+        ensure_edit_mode(context, "PATTERN")
         context.window.cursor_modal_set("CROSSHAIR")
         context.window_manager.modal_handler_add(self)
         self.draw_manager: TempDrawManager = global_data.temp_draw_manager

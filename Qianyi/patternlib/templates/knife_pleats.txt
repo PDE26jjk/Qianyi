@@ -1,0 +1,74 @@
+"""Knife pleats in millimetres. A 3D guide is available as an explicit action."""
+import numpy as np
+
+SCHEMA = {"params": {
+    "count": dict(type="int", label="Pleats", min=3, max=96, default=24),
+    "waist": dict(type="float", label="Waist", unit="mm", min=200., max=2000., default=720.),
+    "height": dict(type="float", label="Skirt length", unit="mm", min=50., max=1600., default=600.),
+    "depth": dict(type="float", label="Turnback", unit="mm", min=1., max=100., default=10.),
+}}
+SPACING = 5.
+
+
+def panel(name, xs, height, folds=()):
+    vertices = np.vstack((np.column_stack((xs, np.zeros_like(xs))),
+                          np.column_stack((xs[::-1], np.full_like(xs, height)))))
+    size = len(xs)-1
+    labels = ([f"bottom{i}" for i in range(size)] + ["right"]
+              + [f"top{i}" for i in reversed(range(size))] + ["left"])
+    return qy.PatternSpec(name, vertices.tolist(), [
+        qy.EdgeSpec(i, (i+1) % len(labels), name=key) for i, key in enumerate(labels)],
+        list(folds), SPACING)
+
+
+def build(params):
+    n, w, h, d = (params[k] for k in ("count", "waist", "height", "depth"))
+    p = w/n
+    f = (p-d)/2
+    if min(f, d*.5) < SPACING:
+        raise ValueError(f"Pitch {p:g} and depth {d:g} need positive faces and spacing <= {min(f,d*.5):g} mm")
+    x = np.arange(n)*(p+2*d)
+    y = np.arange(n)*p
+    xs = np.r_[np.column_stack((x, x+f, x+f+d, x+f+2*d)).ravel(), w+2*n*d]
+    band = np.r_[np.column_stack((y, y+f)).ravel(), w]
+    creases = np.column_stack((x+f+d, x+f+2*d)).ravel()
+    folds = [qy.Fold(f"crease{i}", [(float(u), 0.), (float(u), h)], 2.5 if i%2 == 0 else -2.5)
+             for i, u in enumerate(creases)]  # Each crease has its own key and target.
+    return [panel("Skirt", xs, h, folds), panel("Band", band, 35.)]
+
+
+def seams(params, patterns):
+    n = params["count"]
+    visible = np.column_stack((4*np.arange(n), 4*np.arange(n)+3)).ravel()
+    yield qy.Seam("waist", "Skirt", [qy.Span(f"top{i}", 1., 0.) for i in visible],
+                  "Band", [qy.Span(f"bottom{i}") for i in range(2*n)])
+    for name in ("Skirt", "Band"):  # Each panel closes independently.
+        yield qy.Seam(name, name, [qy.Span("right")], name, [qy.Span("left", 1., 0.)])
+
+
+def placement(params, panels, stitches):
+    """Return initial world coordinates in mm. Do not start the solver."""
+    n, w, h, d = (params[k] for k in ("count", "waist", "height", "depth"))
+    p, radius = w/n, w/(2*np.pi)
+    f, pitch = (p-d)/2, p+2*d
+    u, v = panels["Skirt"].T
+    i = np.minimum(np.floor(u/pitch), n-1)
+    s = u-i*pitch
+    top = np.clip(1.-(h-v)/30., 0., 1.)
+    stops = [0, f, f+d, f+2*d, pitch]
+    free = np.interp(s, stops, [0, f, f+.75*d, f+.25*d, p])
+    waist = np.interp(s, stops, [0, f, f+.9*d, f, p])
+    x = i*p + free*(1-top) + waist*top
+    low = np.interp(s, stops, [0, -.65, -1., 1., 0])
+    high = np.interp(s, [0, f, f+.5*d, f+d, f+1.5*d, f+2*d, pitch],
+                     [0, 0, -.85, -1., -.15, 0, 0])
+    r = radius + 3*((1-top)*low + top*high)
+    skirt = np.column_stack((r*np.cos(x/radius), r*np.sin(x/radius), v+850-h))
+    theta = panels["Band"][:, 0]/radius
+    band = np.column_stack((radius*np.cos(theta), radius*np.sin(theta), panels["Band"][:, 1]+850))
+    for name, xyz in (("Skirt", skirt), ("Band", band)):  # Snap the two closing edges.
+        a, b = stitches[name].T
+        xyz[a] = xyz[b]
+    a, b = stitches["waist"].T
+    skirt[a] = band[b]
+    return {"Skirt": skirt, "Band": band}

@@ -160,10 +160,17 @@ UNITS = {"geometry": "mm", "translation": "m", "angles": "rad"}
 
 def _validate_fabric(fid, fabric):
     at = f"fabrics.{fid}"
-    _keys(fabric, at, "id name weight thickness friction stretch bending color source")
+    _keys(fabric, at, "id name weight thickness friction stretch bending color source physical membrane_n_m flexural_unm")
     _check(_str(fabric.get("name", fid)), at, "expected a name")
     for key, minimum in (("weight",1), ("thickness",0), ("friction",0)):
         _number(fabric.get(key, minimum), at+"."+key, minimum)
+    _check(type(fabric.get("physical", False)) is bool, at, "physical must be boolean")
+    if "membrane_n_m" in fabric or "flexural_unm" in fabric:
+        _check("physical" in fabric, at, "specify physical when storing absolute coefficients")
+    for key, size, low, high in (("membrane_n_m", 3, 1., 1.e7), ("flexural_unm", 2, 1.e-6, 1.e9)):
+        if key in fabric:
+            a = _array(fabric[key], (size,), at+"."+key)
+            _check(a.min() >= low*(1.-1.e-7) and a.max() <= high, at+"."+key, "out of range")
     for key in ("stretch", "bending", "color"):
         if key in fabric:
             a = _array(fabric[key], (3,), at+"."+key)
@@ -281,6 +288,14 @@ class GarmentSpec:
                 lookup[key] = (first, edge["id"])
             sketches.append(dict(id=p.name, outline=dict(id="outline", vertices=vertices, edges=edges)))
             panels.append(dict(id=p.name, sketch=p.name, fabric="default"))
+            if p.spacing is not None:
+                panels[-1]["granularity_mm"] = p.spacing
+            if p.folds:
+                sketches[-1]["internal_lines"] = [
+                    dict(id=f.key, vertices=np.asarray(f.points, dtype=float).tolist(),
+                         edges=[dict(id=f"e{i}", ends=[i, i+1], kind="straight",
+                                     fold_angle_rad=float(f.angle)) for i in range(len(f.points)-1)])
+                    for f in p.folds]  # One portable path per managed crease.
         def side(pid, label, reverse):
             if (pid,label) not in lookup:
                 raise GarmentError("sewings", f"unknown source edge {pid}/{label}")
@@ -290,9 +305,25 @@ class GarmentSpec:
             if reverse:
                 span.update(start=[last,1], end=[first,0])
             return dict(pattern=pid, spans=[span])
+        def runs(pid, entries):
+            spans = []
+            for entry in entries:  # Each directed run preserves its own endpoints.
+                ref = side(pid, entry.edge, entry.start > entry.end)["spans"][0]
+                if {entry.start, entry.end} != {0., 1.}:
+                    if ref["start"][0] != ref["end"][0]:
+                        raise GarmentError("sewings", "A partial run on a split curve needs explicit pieces")
+                    ref["start"][1] = 1-entry.start if pid in flipped else entry.start
+                    ref["end"][1] = 1-entry.end if pid in flipped else entry.end
+                spans.append(ref)
+            return dict(pattern=pid, spans=spans)
+
+        from .spec import Seam
         for i, s in enumerate(component.seams):  # Source declarations refer to labels, not indices.
-            seams.append(dict(id=f"s{i}", a=side(s.pattern_a,s.edge_a,False),
-                              b=side(s.pattern_b,s.edge_b,s.reverse)))
+            if isinstance(s, Seam):
+                seams.append(dict(id=f"s{i}", a=runs(s.pattern_a, s.a), b=runs(s.pattern_b, s.b)))
+            else:
+                seams.append(dict(id=f"s{i}", a=side(s.pattern_a,s.edge_a,False),
+                                  b=side(s.pattern_b,s.edge_b,s.reverse)))
         return cls.from_dict(dict(format="qianyi.garment", version=1, units=UNITS,
                                   sketches=sketches, patterns=panels, sewings=seams,
                                   fabrics=[dict(id="default")],

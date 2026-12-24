@@ -188,7 +188,7 @@ def compile_rest(panels, seams, *, solver="PDNewton", bending_model=2, prepare=F
             edge = int(idx[g.entry["angles"][idx] != 0][0])
             other = next(label for label, indices in g.sources["angles"] if edge in indices)
             raise RestError(f"{g.name}: {source} A would inherit a fold from {other} on mesh edge {edge}")
-    if grids and solver != "PDNewton":
-        raise RestError("Rest-shape controls require PDNewton")
+    # QYDP applies authored lengths and dihedral targets in shared geometry setup.
+    # IBM has no target angle. Plastic history is a separate solver feature.
     if folds and bending_model == 0:
-        raise RestError("Fold angles require a discrete-shell bending model (GN or AOGS)")
+        raise RestError(f"{solver}: Fold angles require a discrete-shell bending model (GN or AOGS)")

@@ -3,6 +3,7 @@ import bpy
 from ...utilities.console import console
 from ... import declarations
 from . import VIEW_3D_PT_qmyi_base
+from ..panels.fabrics import draw_fabric_properties
 from ...utilities.node_tree import get_all_node_tree
 
 
@@ -109,19 +110,12 @@ class QY_PT_simulation_object(VIEW_3D_PT_qmyi_base):
                         hint.label(text="After fitting, zero cloth layers", icon='INFO')
                         hint.operator("qmyi.zero_pattern_layers")
                     layout.prop(pattern, "pressure")
-                    fabric = pattern.fabric
-                    # assert fabric is not None
-                    # console.print( pattern ,pattern.fabric_uuid)
-                    layout.prop(props,'fabric_enum')
-                    box = layout.box()
-                    box.label(text=f"fabric: {fabric.name}")
-                    box.prop(fabric, "thickness")
-                    box.prop(fabric, "friction")
-                    box.prop(fabric, "weight")
-                    box.prop(fabric, "color")
-                    box.prop(fabric, "stretch")
-                    # box.prop(fabric, "shear")
-                    box.prop(fabric, "bending")
+                    layout.prop(props, "fabric_enum")
+                    index = props.get_fabric_enum_value()
+                    if index >= 0:
+                        draw_fabric_properties(layout.box(), context, pattern.project.fabrics[index])
+                    elif not pattern.project.fabrics:
+                        layout.operator("qmyi.simulation_refresh")
                 except Exception as e:
                     console.warning(f"{e}")
                     layout.operator("qmyi.simulation_refresh")

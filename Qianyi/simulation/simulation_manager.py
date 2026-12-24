@@ -140,6 +140,14 @@ def build_object_payload(obj, depsgraph, ensure_shape_keys=True):
             scale = 1.0
         result['stretch'] = np.array(fabric.stretch, dtype=np.float32) * scale
         result['bending'] = np.array(fabric.bending, dtype=np.float32) * scale
+        if fabric.physical:
+            import Qianyi_DP
+            if not getattr(Qianyi_DP, "__fabric_si__", False):
+                raise ValueError(f"{fabric.name}: update Qianyi_DP to use physical fabrics")
+            # The displayed warp arrow is one quarter turn from the legacy U axis.
+            result["grain_dir"] = float(pattern.grain_dir) + np.pi * .5
+            result["membrane_n_m"] = np.asarray(fabric.membrane_n_m, dtype=np.float32) * scale
+            result["flexural_nm"] = np.asarray(fabric.flexural_unm, dtype=np.float32) * (1.e-6 * scale)
         fixed = sim_props.get_vertex_group_weight(sim_props.fix_pin_group_name)
         if simulation_state == "FROZEN":
             fixed = np.ones_like(fixed, dtype=np.float32)

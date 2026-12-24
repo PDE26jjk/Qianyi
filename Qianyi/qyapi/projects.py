@@ -128,15 +128,16 @@ def fabric(name, project=None):
 
 @address.authoring
 def set_fabric(name, weight=None, thickness=None, friction=None, stretch=None,
-               bending=None, color=None, project=None):
+               bending=None, color=None, project=None, *, physical=None,
+               membrane_n_m=None, flexural_unm=None):
     """Change a fabric's properties; the ones left out keep their value.
 
     A fabric is what the engine reads per pattern. ``thickness`` is the shell
     the cloth is given, in millimetres, and ``friction`` its contact
     coefficient: those two are what a garment that slides down or pokes through
-    the body is tuned with. ``weight`` is g/m^2, ``stretch`` and ``bending`` are
-    the (u, v, shear) triples the solver scales its stiffnesses by, and
-    ``color`` is the pattern editor's fill - it never reaches the engine.
+    the body is tuned with. Weight is g/m^2. In physical mode, membrane_n_m
+    is warp, weft and shear in N/m. flexural_unm is warp and weft rigidity
+    in micro-newton metres. Legacy stretch and bending are scale factors.
     """
     project = address.project_or_refuse(project)
     fabric = address.fabric_or_refuse(project, name)
@@ -153,17 +154,29 @@ def set_fabric(name, weight=None, thickness=None, friction=None, stretch=None,
         changed["bending"] = _triple(bending, "bending")
     if color is not None:
         changed["color"] = _color(color)
+    if physical is not None:
+        changed["physical"] = physical
+    if membrane_n_m is not None:
+        changed["membrane_n_m"] = membrane_n_m
+    if flexural_unm is not None:
+        changed["flexural_unm"] = flexural_unm
     if not changed:
         raise QyapiError("no property to set",
                          ("give at least one of weight, thickness, friction, "
-                          "stretch, bending, color",
+                          "stretch, bending, color, physical, membrane_n_m, flexural_unm",
                           "projects.fabric(name) reads the values it has now"))
+    _fabric_mode(changed)
+    from ..patternlib.garment import _validate_fabric, GarmentError
+    try:
+        _validate_fabric(name, changed)
+    except GarmentError as exc:
+        raise QyapiError(str(exc), entity=exc.path) from exc
     for key, value in changed.items():  # loop: one assignment per property given
         setattr(fabric, key, value)
     address.write_done(f"change fabric {fabric.name}")
     entry = _fabric_entry(project, fabric)
     entry["action"] = "set_fabric"
-    entry["changed"] = changed
+    entry["changed"] = {k: entry[k] for k in changed}
     return address.jsonify(entry)
 
 
@@ -209,6 +222,17 @@ def _color(value):
     return values
 
 
+def _fabric_mode(properties):
+    si = bool({"membrane_n_m", "flexural_unm"} & properties.keys())
+    old = bool({"stretch", "bending"} & properties.keys())
+    if si and old:
+        raise QyapiError("Choose physical coefficients or legacy multipliers in one call")
+    if si or old:
+        if "physical" in properties and properties["physical"] is not si:
+            raise QyapiError("Material fields conflict with the requested mode")
+        properties["physical"] = si
+
+
 def _fabric_entry(project, fabric):
     """One fabric's properties, plus the patterns that name it.
 
@@ -235,6 +259,11 @@ def _fabric_entry(project, fabric):
         "friction": float(fabric.friction),
         "stretch": [float(value) for value in fabric.stretch],
         "bending": [float(value) for value in fabric.bending],
+        "physical": fabric.physical,
+        "membrane_n_m": [*fabric.membrane_n_m],
+        "flexural_unm": [*fabric.flexural_unm],
+        "extension_pct": [fabric.warp_extension, fabric.weft_extension] if fabric.physical else None,
+        "bending_length_mm": [fabric.warp_length, fabric.weft_length] if fabric.physical else None,
         "color": [float(value) for value in fabric.color],
         "patterns": patterns,
     }
@@ -288,10 +317,33 @@ def _set_active(project):
 
 
 @address.authoring
+def convert_fabric(name, project=None):
+    """Freeze legacy multipliers at the current FEM and hinge scales."""
+    from ..model.solver_settings import resolve
+    from . import sim
+    import numpy as np
+    sim._require_idle()
+    tree = address.project_or_refuse(project)
+    fabric = address.fabric_or_refuse(tree, name)
+    if fabric.physical:
+        return address.jsonify(_fabric_entry(tree, fabric))
+    settings = resolve(bpy.context.scene.qmyi.solver).values
+    if settings["constitutive_model_planar"] != 1 or settings["bending_model"] == 0:
+        raise QyapiError("Physical fabrics require FEM_BW and GN or AOGS")
+    u, v, shared = fabric.bending
+    # The display arrow is legacy V. The fold axis is normal to the bent strip.
+    membrane = np.asarray(fabric.stretch)[[1, 0, 2]] * (3.4641 * settings["base_spring_stiffness"])
+    flexural = np.array([u + shared, v + shared]) * (3.e6 * settings["bending_k"])
+    return set_fabric(name, project=project, membrane_n_m=membrane.tolist(),
+                      flexural_unm=flexural.tolist())
+
+
+@address.authoring
 def create_fabric(name, project=None, **properties):
     """Create a named fabric with set_fabric units, rejecting invalid definitions before mutation."""
     from ..patternlib.garment import GarmentError, _validate_fabric
     tree = address.project_or_refuse(project)
+    _fabric_mode(properties)
     if "id" in properties or "source" in properties:
         raise QyapiError("Use garment import for external identity fields")
     if name in tree.fabrics:

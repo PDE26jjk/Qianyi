@@ -38,6 +38,29 @@ class EdgeSpec:
     sewable: bool = True
 
 
+@dataclass(frozen=True)
+class Fold:
+    key: str
+    points: Sequence[Vec2]
+    angle: float
+
+
+@dataclass(frozen=True)
+class Span:
+    edge: str
+    start: float = 0.
+    end: float = 1.
+
+
+@dataclass(frozen=True)
+class Seam:
+    key: str
+    pattern_a: str
+    a: Sequence[Span]
+    pattern_b: str
+    b: Sequence[Span]
+
+
 @dataclass
 class PatternSpec:
     """A pattern as the component describes it, before finalisation."""
@@ -45,6 +68,8 @@ class PatternSpec:
     name: str
     vertices: list[Vec2]
     edges: list[EdgeSpec]
+    folds: list[Fold] = field(default_factory=list)
+    spacing: float | None = None
 
 
 @dataclass
@@ -54,7 +79,7 @@ class ComponentSpec:
     component_id: str
     params: dict
     patterns: list[PatternSpec] = field(default_factory=list)
-    seams: list["SeamSpec"] = field(default_factory=list)
+    seams: list["SeamSpec | Seam"] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -140,7 +165,18 @@ def finalize_pattern(pattern: PatternSpec) -> PatternSpec:
         EdgeSpec(v0=edge.v0, v1=edge.v1, curve=edge.curve, name=label, sewable=edge.sewable)
         for edge, label in zip(edges, labels)
     ]
-    return PatternSpec(name=pattern.name, vertices=vertices, edges=finalized_edges)
+    paths = set()
+    for fold in pattern.folds:  # Each named path has independent ragged coordinates.
+        points = np.asarray(fold.points, dtype=float)
+        if (not isinstance(fold.key, str) or not fold.key or fold.key == "outline"
+                or fold.key in paths or points.ndim != 2 or points.shape[1] != 2
+                or len(points) < 2 or not np.isfinite(points).all() or not -np.pi <= fold.angle <= np.pi
+                or np.any(np.linalg.norm(np.diff(points, axis=0), axis=1) < 1e-6)):
+            raise PatternSpecError(f"{pattern.name}: invalid or duplicate fold {fold.key}")
+        paths.add(fold.key)
+    if pattern.spacing is not None and not 0.5 <= pattern.spacing <= 1000:
+        raise PatternSpecError(f"{pattern.name}: invalid mesh spacing")
+    return PatternSpec(pattern.name, vertices, finalized_edges, list(pattern.folds), pattern.spacing)
 
 
 def edge_points(pattern: PatternSpec, index: int) -> tuple[Vec2, Vec2]:

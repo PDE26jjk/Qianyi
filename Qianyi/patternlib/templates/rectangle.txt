@@ -1,0 +1,10 @@
+"""A project component. The host provides qy (the pattern spec module)."""
+SCHEMA = {"params": {"width": dict(type="float", default=300., min=10., unit="mm")}}
+
+
+def build(params):
+    w = params["width"]
+    vertices = [(0., 0.), (w, 0.), (w, 200.), (0., 200.)]
+    names = ("bottom", "right", "top", "left")
+    return [qy.PatternSpec("Panel", vertices, [
+        qy.EdgeSpec(i, (i+1) % 4, name=name) for i, name in enumerate(names)])]

@@ -16,8 +16,8 @@ from ..utilities.coords_transform import create_2d_matrix, create_2d_matrix_inve
 
 # The grain line is drawn rotated a quarter turn: every other garment tool
 # draws the default warp direction vertically on the pattern, while this
-# add-on's stored grain direction of 0 is the +X axis. Only the drawing is
-# rotated - the value handed to the engine is the pattern's own `grain_dir`.
+# stored grain angle of 0 is the legacy +X axis. Physical fabrics use
+# the displayed axis for warp in the engine as well.
 GRAIN_DISPLAY_ROTATION = math.pi / 2
 
 

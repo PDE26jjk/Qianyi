@@ -7,6 +7,8 @@ Only panel geometry is ported: cuffs and placement are left out.
 
 from __future__ import annotations
 
+from ._assembly import darts
+
 import math
 
 from ._common import CM_TO_MM, lerp
@@ -14,7 +16,8 @@ from ._kernel import (curve_from_tangents, insert_notches, line_segment,
                       quad_segment, segments_to_gcd_panel)
 
 COMPONENT_ID = "gc_pants"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Pants (Right Half)"
 CATEGORY = "GarmentCode"
 DESCRIPTION = ("GarmentCode PantsHalf: the right front and back pant panels; "
@@ -139,7 +142,7 @@ def seams(params: dict, panels):
         ("pant_front", "right_lower", "pant_back", "right_lower"),
         ("pant_front", "right_upper", "pant_back", "right_upper"),
         ("pant_front", "left", "pant_back", "left"),
-    ]
+    ] + darts(panels)
 
 
 def build(params: dict):

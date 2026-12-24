@@ -49,7 +49,10 @@ def _rebuild_now(generator) -> None:
     from ..generators import apply_generator
 
     try:
-        apply_generator(generator.id_data, generator)
+        report = apply_generator(generator.id_data, generator)
+        generator.last_error = report.get("error", "")
+        if generator.last_error:
+            console.error(generator.last_error)
     except Exception as error:
         console.error(f"generator '{generator.name}': {error}")
 
@@ -60,7 +63,8 @@ def _should_defer(generator) -> bool:
     A scripted session has no event loop to run the timer, so background use
     (and every test) keeps rebuilding immediately.
     """
-    if bpy.app.background:
+    if bpy.app.background or generator.managed_digest or ":" in generator.component_id:
+        # Project edits must finish inside the initiating undo step.
         return False
     edges = 0
     for output in generator.outputs:
@@ -149,9 +153,17 @@ class GeneratorOutput(PropertyGroup):
     pattern_uuid: IntProperty(name="pattern", default=-1)
 
 
+class LibraryBinding(PropertyGroup):
+    root: StringProperty()
+    label: StringProperty()
+    catalog: StringProperty(default="[]")
+
+
 class PatternGenerator(PropertyGroup, ModelData):
     """A component plus a parameter block, owning the patterns it produces."""
 
+    applied_values: StringProperty()
+    managed_digest: StringProperty()
     component_id: StringProperty(name="Component", default="")
     version: IntProperty(name="Component Version", default=1)
     params: CollectionProperty(type=GeneratorParam, name="Parameters")
@@ -270,9 +282,10 @@ def refuse_generated_edit(operator, project, pattern) -> bool:
     return True
 
 
+define_temp_prop(PatternGenerator, "last_error", "")
 define_temp_prop(PatternGenerator, "applying", False)
 define_temp_prop(PatternGenerator, "suppress_rebuild", False)
 
 register, unregister = register_classes_factory(
-    (GeneratorParam, GeneratorOutput, PatternGenerator)
+    (GeneratorParam, GeneratorOutput, LibraryBinding, PatternGenerator)
 )

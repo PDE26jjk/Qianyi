@@ -136,7 +136,9 @@ _ENTRY_POINTS = (
      "stretch=None, bending=None, color=None)",
      "change a fabric's properties; the ones left out keep their value",
      "weight: g/m^2 (float), thickness: mm (float), friction: float, "
-     "stretch/bending: [u, v, shear] (list of float), color: [r, g, b]"),
+     "membrane_n_m: [warp, weft, shear], flexural_unm: [warp, weft], see help('fabric')"),
+    ("projects.convert_fabric(name, project=None)", "match the current legacy fabric in physical units",
+     "name: fabric name, requires FEM_BW with GN or AOGS"),
     ("patterns.list(project=None)", "every pattern with its counts, fabric and chain",
      "project: name (str, optional)"),
     ("patterns.get(name)", "one pattern: summary, edge table and the sewings on it",
@@ -227,8 +229,18 @@ _ENTRY_POINTS = (
      "no arguments"),
     ("generators.remove(name)", "remove the generator and the patterns it owns",
      "no arguments"),
-    ("components.list()", "every component the library offers, with its schema",
-     "no arguments"),
+    ("components.libraries(project=None)", "list document roots and project bindings", "no Python execution"),
+    ("components.create_library(path, name, project=None)", "explicitly create an empty library",
+     "announce path and purpose before creation, ask if ambiguous"),
+    ("components.bind(path, project=None, relink=None)", "bind an existing index", "relink: original ID"),
+    ("components.trust(path, enable=True)", "allow local Python for this session", "only approved roots"),
+    ("components.scaffold(library, component_id, project=None, template='rectangle')",
+     "create a new file without overwriting", "templates: rectangle or knife_pleats"),
+    ("components.preview_update(component_id, project=None)", "plan an update of all linked instances", "qualified ID"),
+    ("components.reload(component_id, project=None, token=None)", "publish a reviewed update", "use preview token"),
+    ("generators.arrange(name, project=None)", "apply optional initial 3D placement", "ask before any simulation"),
+    ("components.list(project=None)", "every component offered, including project metadata when named",
+     "project: optional tree name"),
     ("components.info(component_id)", "one component's entry",
      "component_id: id (str)"),
     ("components.build(component_id, params=None)",
@@ -253,6 +265,15 @@ _ENTRY_POINTS = (
 )
 
 _PATTERNS = """\
+Choose the workflow from the request and the existing project. Inspect state(),
+patterns.list() and patterns.get() before editing. For a new one-off piece use
+patterns.create(), create_from_spec() or create_many(). Alter a named panel
+in place with set_point(), update_spec() for unchanged topology, or an editing
+tool. Check shared sketches, symmetry and sewings. A dimension or pleat count
+alone does not imply a generator. Use components for requested reusable or
+adjustable designs. Ask if the target or the scope of a shared edit is unclear.
+Offer initial 3D placement separately and ask before simulation.
+
 Names.  A pattern is addressed by name. Creating one with a taken name gives it a
 suffixed name (collar -> collar.001) and the answer reports both.
 
@@ -262,12 +283,11 @@ index. A copy holds the same local geometry; a mirror is expressed by the
 pattern's matrix and its mesh scale, so editing a pattern that has a mirror copy
 edits both. patterns.get()["chain"] lists the members.
 
-Generated patterns.  A pattern a generator owns reports "generated": true. Its
-geometry can be edited here like any other, but a later set_params or rebuild
-rewrites it, and the rebuild carries the previous simulated positions over by
-interpolation. Removing it through patterns.remove() is refused, because the
-add-on deletes a generated pattern's whole group: use generators.detach() to keep
-the patterns, or generators.remove() to drop the group.
+Generated patterns. Check "generated" and generators.list(). Prefer
+generators.set_params() for a single instance. Managed updates reject edits to
+owned geometry or seams. A project source reload affects every linked instance
+in that project. Ask before breaking links. generators.detach() keeps panels
+and releases ownership. generators.remove() deletes the group.
 
 Reading.  patterns.get() answers "which edges does this pattern have and which
 seams are on them" - edge indexes, labels, kinds, endpoints, handles, lengths,
@@ -431,9 +451,7 @@ Simulated positions are not an edit: sim.step() and sim.reset() push no step.
 
 _NOT_OFFERED = """\
 No entry point opens a menu, a popup or a file browser.
-No entry point writes component code or exposes a parameter as a UI control:
-that is the next change. components.build() is what to use meanwhile - it turns
-a parameter block into outlines without touching the scene.
+Project components are trusted Python. See docs/project-library.md for authoring.
 Each sewing side uses one pattern and can contain multiple ordered spans.
 No measurement source: every parameter is a number the caller supplies.
 No MCP protocol layer: this surface is plain Python, written for a client that
@@ -455,7 +473,8 @@ data.mapping.build takes material XY in mm. Outside points default to rejection.
 Positive fold_angle_rad folds toward the material front. Shortening is a fraction
 below 1. Zero clears a field. Read data.mesh fields angles and compress explicitly
 for signed solver arrays. Apply again with sim.prepare after editing. FEM_BW
-averages the three edge changes for a triangle. Use GN or AOGS for folding.
+averages the three edge changes for a triangle. Rest inputs are shared across
+solvers. Use GN or AOGS for folding. IBM quadratic has no fold-angle target.
 """,
     "wind": """PDNewton supports OFF, MANUAL and BLENDER. Use sim.configure(wind=...)
 to edit the scene, sim.prepare(wind=...) for a trial or data.simulation.set_wind(run_id,
@@ -465,7 +484,7 @@ The field is global. Blender falloff, shielding and field noise are ignored.
 sim.wind("run") distinguishes authored inputs, resolved velocity and last submission.
 """,
     "solver": """sim.parameter_schema() lists managed names, units and ranges.
-sim.presets() expands fitting_v1, free and strict. Unset fields inherit frontend defaults.
+sim.presets() expands fitting_v1, free, strict and fabric_swatch. Unset fields inherit frontend defaults.
 sim.check_intersections() inspects simulated surfaces without stepping. sim.contact_status()
 reports clipping and sim.memory_usage() gives device buffer bytes and fractions for a run.
 sim.prepare overlays the optional preset and caller values on the scene.
@@ -500,6 +519,15 @@ Use a new project for staging. Import creates editable geometry and reports
 omissions. Save the Blender file separately for poses, animation and painted data.
 """,
     "objects": _OBJECT_MODEL,
+    "fabric": """Use projects.fabric(name) to inspect the active mode. Set membrane_n_m
+[warp, weft, shear] in N/m and flexural_unm [warp, weft] in micro-newton metres
+with projects.set_fabric or create_fabric. These request physical mode and use
+FEM_BW plus discrete shells GN or AOGS. extension_pct at 10 N/m and bending_length_mm
+are derived. Larger extension means easier stretch. Longer bending length means
+stiffer cloth at a fixed mass. Legacy stretch and bending request multiplier mode.
+Use projects.convert_fabric to preserve the current legacy stiffness scale.
+Call sim.prepare again after changes. Ask before starting simulation.
+""",
     "patterns": _PATTERNS,
     "placement": _PLACEMENT,
     "units": _UNITS,
@@ -560,7 +588,9 @@ def help(topic=None):  # noqa: A001 - the name is the point: qyapi.help()
     """
     if topic is None:
         lines = ["qyapi - script surface of the Qianyi add-on", "",
-                 "A returns JSON-safe results. B adds owned arrays. No viewport required.", ""]
+                 "A returns JSON-safe results. B adds owned arrays. No viewport required.",
+                 "For drafting, see help('patterns'). Create a new panel, edit an existing one",
+                 "or use a generator for requested adjustable or reusable designs.", ""]
         for item in _inventory().values():  # Format each registered call for human readers.
             lines.append(f"  qyapi.{item['signature']}")
             lines.append(f"      {item['purpose']}")

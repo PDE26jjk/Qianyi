@@ -35,7 +35,7 @@ class SN_PT_HeaderSettings(bpy.types.Panel):
 def header_prepend(self, context):
     if get_active_node_tree(context) is not None:
         layout = self.layout
-        layout.menu("NODE_MT_custom_menu")
+        layout.menu("NODE_MT_qmyi_pattern")
 
 
 

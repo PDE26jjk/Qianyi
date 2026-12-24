@@ -78,9 +78,16 @@ def presets():
     free = dict(planar_dat=False, dat_relaxation=.9, dat_slide_passes=1, pick_spring=False, pick_omega=120.,
                 pick_damping=1., pick_max_dv=20. if CLOTH_CONTROLS else 2., ef_force_k=1.)
     strict = dict(free, planar_dat=True, dat_slide_passes=3, pick_spring=True, ef_force_k=0.)
+    # Small swatch reference with a tighter implicit solve. Never applied on load.
+    swatch = dict(step_h=.001, linear_solver_type=0, warm_start=3, pd_iters=6,
+                  pd_first_linear_iters=48, linear_iters=20, pd_hessian_every=1,
+                  pd_step_regularization=0., pcg_levels=0, mask_stiff=1.e5,
+                  velocity_damping=20., creep_damping=50., smooth_times=0,
+                  constitutive_model_planar=1, bending_model=2, strain_stiffen_start=0.)
     # Each overlay has a separate public settings record.
     return {key: dict(solver="PDNewton", version=1, parameters=values)
-            for key, values in (("fitting_v1", dict(FITTING_V1)), ("free", free), ("strict", strict))}
+            for key, values in (("fitting_v1", dict(FITTING_V1)), ("free", free), ("strict", strict),
+                                ("fabric_swatch", swatch))}
 
 
 def _float32(value):

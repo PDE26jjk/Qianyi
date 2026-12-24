@@ -1,7 +1,7 @@
 from typing import List
 
 import numpy as np
-from bpy.props import FloatProperty, IntProperty, CollectionProperty, \
+from bpy.props import StringProperty, FloatProperty, IntProperty, CollectionProperty, \
     FloatVectorProperty, BoolProperty
 from bpy.types import PropertyGroup
 from bpy.utils import register_classes_factory
@@ -181,6 +181,8 @@ define_temp_prop(SewingOneSide, "sewing_uuid_temp", -1)
 
 
 class Sewing(PropertyGroup, ModelData, Selectable):
+    generated_by: IntProperty(default=-1)
+    generated_key: StringProperty()
     fold_angle: FloatProperty(name="Fold angle", subtype='ANGLE', options=set(), update=rest_changed)
     sides: CollectionProperty(type=SewingOneSide)
     color: FloatVectorProperty(
@@ -308,6 +310,9 @@ class Sewing(PropertyGroup, ModelData, Selectable):
         # pairs cannot be stitched. Dropping the same positions on both sides
         # keeps every remaining stitch paired the way it was.
         inside = (stitches[:, 0] >= 0) & (stitches[:, 1] >= 0)
+        # A closed dart shares its apex in the mesh. Never constrain a vertex to itself.
+        if pattern1 == pattern2:
+            inside &= stitches[:, 0] != stitches[:, 1]
         if not inside.all():
             # Back to the map's own dtype: the walk uses a signed placeholder,
             # and the engine has always been handed the deduplicated index

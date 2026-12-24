@@ -12,12 +12,13 @@ import math
 from ._common import lerp
 from ._kernel import segment_length
 from .shirt import SCHEMA as _FITTED_SCHEMA
-from .shirt import compose_shirt
+from .shirt import compose_shirt, seams
 from .tee_torso import (back_half_segments, back_values, back_width_at,
                         front_half_segments, front_values, front_width_at)
 
 COMPONENT_ID = "gc_shirt"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Shirt (Right Half)"
 CATEGORY = "GarmentCode"
 DESCRIPTION = ("GarmentCode Shirt: right straight torso half with sleeve and "

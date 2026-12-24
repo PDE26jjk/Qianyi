@@ -1,3 +1,5 @@
+from functools import cache
+
 import bpy
 import numpy as np
 from bpy.props import BoolProperty, FloatProperty, IntProperty, FloatVectorProperty, EnumProperty
@@ -6,6 +8,13 @@ from bpy.types import Panel, PropertyGroup
 from .. import global_data
 from ._pin_indices import occupied_vertices
 from ..utilities.console import console_print, console
+
+
+@cache
+def _fabric_item(index, name, uuid):
+    # Blender borrows all three strings after the dynamic enum callback returns.
+    # Hold only immutable values, never RNA wrappers invalidated by undo or load.
+    return (str(index), name, f"UUID: {uuid}", 0, index)
 
 
 class ObjectSimulationProperties(PropertyGroup):
@@ -218,33 +227,41 @@ class ObjectSimulationProperties(PropertyGroup):
         name="Fabric",
         description="Select fabric",
         items=lambda self_, context: self_.get_fabric_items(),
-        # update=lambda self_, context: console_print(self.fabric_enum),
         get=lambda self_: self_.get_fabric_enum_value(),
         set=lambda self_, value: self_.set_fabric_enum_value(value),
         options={"SKIP_SAVE"}
     )
 
     def get_fabric_items(self):
-        if not self.pattern:
+        pattern = self.pattern
+        if pattern is None:
             return []
         items = []
-        for i, fabric in enumerate(self.pattern.project.fabrics):
-            # console_print(str(fabric.global_uuid), fabric.name, i)
-            items.append((str(i), fabric.name, f"UUID: {fabric.global_uuid}", '', i))
-        # console_print(items)
+        target = pattern.fabric_uuid
+        found = target == -1
+        for index, fabric in enumerate(pattern.project.fabrics):
+            uuid = fabric.global_uuid
+            items.append(_fabric_item(index, fabric.name, uuid))
+            found = found or uuid == target
+        if not items or not found:
+            items.append(("MISSING", "Missing fabric", "Select a replacement fabric", 0, -1))
         return items
 
     def get_fabric_enum_value(self):
-        for i, fabric in enumerate(self.pattern.project.fabrics):
-            if fabric.global_uuid == self.pattern.fabric.global_uuid:
-                # console_print("get",i)
-                return i
-        raise ValueError(f"Can not find fabric")
-        # return -1
+        pattern = self.pattern
+        if pattern is None:
+            return -1
+        fabrics = pattern.project.fabrics
+        uuid = pattern.fabric_uuid
+        # Pattern.fabric may assign the default, which is forbidden during draw.
+        if uuid == -1 and fabrics:
+            return 0
+        return next((i for i, f in enumerate(fabrics) if f.global_uuid == uuid), -1)
 
     def set_fabric_enum_value(self, value):
-        # console_print( self.pattern.project.fabrics[value])
-        self.pattern.fabric = self.pattern.project.fabrics[value]
+        pattern = self.pattern
+        if pattern is not None and 0 <= value < len(pattern.project.fabrics):
+            pattern.fabric = pattern.project.fabrics[value]
 
 
 classes = (
@@ -262,3 +279,4 @@ def unregister():
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
     del bpy.types.Object.qmyi_simulation_props
+    _fabric_item.cache_clear()

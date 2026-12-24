@@ -12,7 +12,8 @@ from ._common import lerp, name_side_edges
 from ._gcd_panels import thin_skirt_spec
 
 COMPONENT_ID = "gc_skirt_many_panels"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Many-Panel Skirt"
 CATEGORY = "GarmentCode"
 DESCRIPTION = "GarmentCode SkirtManyPanels: N identical flared panels around the waist."
@@ -72,6 +73,6 @@ def seams(params: dict, panels):
     count = len(panels)
     return [
         (f"skirt_panel_{index}", "left",
-         f"skirt_panel_{(index + 1) % count}", "right")
+         f"skirt_panel_{(index + 1) % count}", "right", True)
         for index in range(count)
     ]

@@ -6,22 +6,27 @@ import bpy
 from bpy.types import Context
 
 from ...declarations import Operators, Panels
-from ...patternlib import component, preview, registry
-from ...patternlib.land import land_pattern
+from ...patternlib import registry
+from . import gc_cache
 from ...utilities.node_tree import get_active_node_tree
 from . import NODE_PT_qmyi_base
 
-THUMBNAIL_COLUMNS = 4
-THUMBNAIL_SCALE = 2.0
-THUMBNAIL_SIZE = 64
-
-_preview_icons: dict[str, int] = {}
+def action(layout, mode, label, key="", icon="NONE", depressed=False):
+    op = layout.operator("qmyi.project_component", text=label, icon=icon, depress=depressed)
+    op.action, op.key = mode, key
 
 
-def _infos():
+def columns(width):
+    return max(1, min(6, int(width // 105)))
+
+
+def _infos(project):
     try:
-        return registry.infos()
-    except Exception as error:  # a broken component module must not kill the panel
+        records = [registry.ComponentInfo(r["id"], r["label"], r["category"], r["source"],
+                                          r["description"], r["version"], r["params"])
+                   for r in gc_cache.catalog(project)]
+        return records + registry.infos()
+    except Exception as error:
         return str(error)
 
 
@@ -33,6 +38,11 @@ def _filtered(project, infos):
     # Deliberate Python loop: this walks a list of records to build a filtered
     # list of records, not a numeric array.
     for info in infos:
+        scope = project.library_scope
+        origin = info.component_id.split(":")[0] if ":" in info.component_id else (
+            "BUILTIN" if info.source == "builtin" else "PERSONAL")
+        if scope != "ALL" and scope != origin:
+            continue
         if category != "ALL" and info.category.upper() != category:
             continue
         haystack = " ".join((info.label, info.category, info.description,
@@ -41,29 +51,6 @@ def _filtered(project, infos):
             continue
         shown.append(info)
     return shown
-
-
-def _preview_icon_id(component_id: str) -> int:
-    """A thumbnail of the component's first generation, created once per session."""
-    cached = _preview_icons.get(component_id)
-    if cached is not None:
-        return cached
-    icon_id = 0
-    try:
-        spec = component.build_component(component_id)
-        image = preview.render_preview([land_pattern(pattern) for pattern in spec.patterns],
-                                       size=THUMBNAIL_SIZE)
-        name = f"qy_gc_preview_{component_id}"
-        datablock = bpy.data.images.get(name)
-        if datablock is None:
-            datablock = bpy.data.images.new(name, THUMBNAIL_SIZE, THUMBNAIL_SIZE, alpha=True)
-        datablock.pixels[:] = preview.to_pixels(image)
-        datablock.preview_ensure()
-        icon_id = datablock.preview.icon_id
-    except Exception:
-        icon_id = 0
-    _preview_icons[component_id] = icon_id
-    return icon_id
 
 
 class QY_PT_gc_library(NODE_PT_qmyi_base):
@@ -79,14 +66,42 @@ class QY_PT_gc_library(NODE_PT_qmyi_base):
             layout.label(text="No project editing")
             return
 
-        infos = _infos()
+        records = {r["id"]: r for r in gc_cache.catalog(project)}
+        infos = _infos(project)
+        count = columns(context.region.width / context.preferences.system.ui_scale)
+        toolbar = layout.row(align=True)
+        action(toolbar, "bind", "Bind Library", icon="FILE_FOLDER")
+        action(toolbar, "refresh", "", icon="FILE_REFRESH")
+        if project.component_libraries:
+            action(toolbar, "thumbnails", "", icon="IMAGE_DATA")
+        scopes = layout.row(align=True)
+        for scope, label in (("ALL", "All"), ("BUILTIN", "Built-in"), ("PERSONAL", "Personal")):
+            action(scopes, "scope", label, scope, depressed=project.library_scope == scope)
+        for binding in project.component_libraries:  # Each binding has separate recovery actions.
+            box = layout.box()
+            row = box.row(align=True)
+            action(row, "scope", binding.label, binding.name, "ASSET_MANAGER",
+                   project.library_scope == binding.name)
+            action(row, "folder", "", binding.name, "FILE_FOLDER")
+            action(row, "relink", "", binding.name, "LINKED")
+            if project.library_scope == binding.name or not records:
+                box.label(text=binding.root)
+                item = next((r for r in records.values() if r["library"] == binding.name), None)
+                if not item:
+                    action(box, "refresh", "Refresh catalog", icon="FILE_REFRESH")
+                elif item["status"] == "ready":
+                    action(box, "revoke", "Trusted this session", binding.name, "CHECKMARK")
+                elif item["status"] == "untrusted":
+                    action(box, "trust", "Trust folder...", binding.name, "LOCKED")
+                else:
+                    box.label(text=item["status"], icon="ERROR")
         if isinstance(infos, str):
             layout.label(text=f"Pattern library error: {infos}", icon="ERROR")
             return
 
         self._draw_filters(layout, project)
         reload_row = layout.row(align=True)
-        reload_row.operator(Operators.ReloadComponents, icon="FILE_REFRESH")
+        reload_row.operator(Operators.ReloadComponents, text="Refresh Installed", icon="FILE_REFRESH")
         reload_errors = registry.errors()
         if reload_errors:
             box = layout.box()
@@ -100,21 +115,24 @@ class QY_PT_gc_library(NODE_PT_qmyi_base):
         if not shown:
             layout.label(text="No component matches the filter")
         else:
-            grid = layout.grid_flow(row_major=True, columns=THUMBNAIL_COLUMNS,
+            grid = layout.grid_flow(row_major=True, columns=count,
                                     even_columns=True, align=True)
             # Deliberate Python loop: one grid cell per component; every cell is
             # drawn as its own set of UI widgets.
             for info in shown:
                 cell = grid.column(align=True)
-                icon_id = _preview_icon_id(info.component_id)
+                item = records.get(info.component_id)
+                icon_id = gc_cache.icon(gc_cache.key(project, item) if item else info.component_id)
                 if icon_id:
-                    cell.template_icon(icon_value=icon_id, scale=THUMBNAIL_SCALE)
+                    cell.template_icon(icon_value=icon_id, scale=3.0)
                 else:
                     cell.label(text="", icon="MESH_GRID")
                 cell.operator(Operators.SelectLibraryComponent,
                               text=info.label).component_id = info.component_id
                 if info.source != "builtin":
                     cell.label(text=info.source, icon="FILE_SCRIPT")
+                    if item and (item["pending"] or item["status"] != "ready"):
+                        cell.label(text="Update" if item["pending"] else item["status"], icon="INFO")
 
         self._draw_details(layout, project, infos)
         self._draw_generators(layout, project)
@@ -134,6 +152,21 @@ class QY_PT_gc_library(NODE_PT_qmyi_base):
         header = box.row(align=True)
         header.label(text=selected.label, icon="MESH_GRID")
         header.label(text=selected.category)
+        record = next((r for r in gc_cache.catalog(project) if r["id"] == selected.component_id), None)
+        if record:
+            box.label(text=record["source"] + " / " + record["file"], icon="FILE_SCRIPT")
+            box.label(text=record["path"])
+            if record["status"] != "ready":
+                box.label(text=record["status"], icon="INFO")
+                if record["status"] == "untrusted":
+                    action(box, "trust", "Trust folder...", record["library"], "LOCKED")
+                return
+            if "error" in record:
+                box.label(text=record["error"], icon="ERROR")
+            count = sum(g.component_id == selected.component_id for g in project.generators)
+            if record["pending"]:
+                box.label(text="New revision on disk", icon="INFO")
+            action(box, "apply", f"Update all linked ({count})...", selected.component_id, "FILE_REFRESH")
         if selected.description:
             box.label(text=selected.description)
         column = box.column(align=True)
@@ -183,12 +216,14 @@ class QY_PT_gc_generator_property(NODE_PT_qmyi_base):
             layout.label(text="No generator selected")
             return
         generator = project.generators[index]
-        try:
-            label = registry.info(generator.component_id).label
-        except Exception:
-            label = generator.component_id
         column = layout.column(align=True)
-        column.label(text=label or "Generator", icon="MODIFIER")
+        column.label(text=generator.name, icon="MODIFIER")
+        if ":" in generator.component_id:
+            record = next((r for r in gc_cache.catalog(project) if r["id"] == generator.component_id), None)
+            if record:
+                column.label(text=record["source"] + " / " + record["label"])
+            else:
+                action(column, "refresh", "Refresh source", icon="FILE_REFRESH")
         # Deliberate Python loop: one widget per parameter of this generator.
         for param in generator.params:
             row = column.row(align=True)
@@ -202,5 +237,13 @@ class QY_PT_gc_generator_property(NODE_PT_qmyi_base):
                 row.prop(param, "value_float", text=param.label)
             if param.unit:
                 row.label(text=param.unit)
+        if generator.last_error:
+            column.label(text=generator.last_error, icon="ERROR")
         column.separator()
+        if ":" in generator.component_id:
+            if record and record["placement"] is not False and record["status"] == "ready":
+                action(column, "arrange", "Initial 3D layout...", str(generator.global_uuid), "ORIENTATION_GLOBAL")
+            elif record and record["status"] == "untrusted":
+                action(column, "trust", "Trust folder...", record["library"], "LOCKED")
+            action(column, "simulate", "Simulate scene...", icon="PLAY")
         column.operator(Operators.DetachGenerator, icon="UNLINKED")

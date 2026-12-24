@@ -10,11 +10,13 @@ from __future__ import annotations
 import math
 
 from ._common import CM_TO_MM
+from ._assembly import body_labels, body_seams as seams
 from ._kernel import (Segment, curve_from_tangents, insert_notches, line_segment,
                       quad_segment, segments_to_gcd_panel)
 
 COMPONENT_ID = "gc_fitted_bodice"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Fitted Bodice"
 CATEGORY = "GarmentCode"
 DESCRIPTION = ("GarmentCode fitted bodice: front and back half panels with side "
@@ -182,5 +184,7 @@ def back_segments(params):
 
 
 def build(params: dict):
-    return [segments_to_gcd_panel("bodice_front_half", front_segments(params), scale=CM_TO_MM),
+    panels = [segments_to_gcd_panel("bodice_front_half", front_segments(params), scale=CM_TO_MM),
             segments_to_gcd_panel("bodice_back_half", back_segments(params), scale=CM_TO_MM)]
+    body_labels(panels)
+    return panels

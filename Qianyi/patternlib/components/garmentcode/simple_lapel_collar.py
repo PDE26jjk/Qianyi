@@ -6,13 +6,16 @@ panel).
 
 from __future__ import annotations
 
+from ._assembly import lapel_seams as seams
+
 from ._collar import arc_parameters, chain_length, neckline_half
 from ._gcd_panels import circle_arc_spec
 from ._common import polygon_cm
 from .simple_lapel import lapel_spec
 
 COMPONENT_ID = "gc_simple_lapel_collar"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Simple Lapel Collar"
 CATEGORY = "GarmentCode"
 DESCRIPTION = "GarmentCode SimpleLapel: one lapel panel and a back collar panel."

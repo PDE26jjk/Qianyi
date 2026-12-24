@@ -11,6 +11,7 @@ import math
 
 from ...curves import Bezier
 from ._common import CM_TO_MM, lerp
+from ._assembly import body_labels, shirt_seams as seams
 from ._collar import arc_parameters, chain_length, hood_spec, neckline_half
 from ._kernel import (Segment, cut_corner_segments, line_segment,
                       rel_to_abs_2d, segment_length, segments_to_gcd_panel)
@@ -20,7 +21,8 @@ from .simple_lapel import lapel_spec
 from .sleeve import _sleeve_panel, armhole_shapes
 
 COMPONENT_ID = "gc_fitted_shirt"
-VERSION = 1
+VERSION = 2
+MANAGED_SEAMS = True
 LABEL = "GC Fitted Shirt (Right Half)"
 CATEGORY = "GarmentCode"
 DESCRIPTION = ("GarmentCode FittedShirt: right bodice half with sleeve and collar "
@@ -173,6 +175,7 @@ def compose_shirt(front, back, front_armhole_width, back_armhole_width,
         segments_to_gcd_panel(front_name, front, scale=CM_TO_MM),
         segments_to_gcd_panel(back_name, back, scale=CM_TO_MM),
     ]
+    body_labels(panels, len(front_neck), len(back_neck), len(front_projection), len(back_projection))
     if not sleeveless:
         sleeve_params = dict(params)
         panels.append(_sleeve_panel("sleeve_front", front_opening, sleeve_params))
@@ -195,6 +198,8 @@ def compose_shirt(front, back, front_armhole_width, back_armhole_width,
             if parameters is not None:
                 panels.append(circle_arc_spec("collar_back", parameters[0], depth,
                                               parameters[1]))
+            else:
+                panels.append(straight_band("collar_back", back_length, depth))
     elif style == "Hood":
         hood_depth = collar_width / 2.0 * float(params["hood_depth"])
         hood = hood_spec("hood", front_depth, back_depth, front_length, back_length,

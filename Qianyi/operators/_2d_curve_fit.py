@@ -139,6 +139,8 @@ class NODE_OT_curve_fit(Operator2DBase, StateOperator):
                     preview([])
             else:
                 manager.set_tool_polyline(self.pattern.view_points(self.samples))
+            from ..gizmos.measurements import show, segment, _digits
+            show(context, [segment(self.pattern.view_points(self.samples), _digits(context))])
         context.area.tag_redraw()
 
     def handle_success(self, context: Context, state: IState):

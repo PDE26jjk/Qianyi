@@ -246,6 +246,12 @@ class RenderCoreTests(unittest.TestCase):
     def test_sewing_submode_uses_edge_pick_layers(self):
         plan = build_plan(make_snapshot(mode="SEWING", sub_mode="ADD_SEWING1"))
         self.assertIsNotNone(pick_layer(plan, "id_edge"))
+        caps = pick_layer(plan, "id_sewing_caps")
+        edges = pick_layer(plan, "id_edge")
+        self.assertLess(caps.order, edges.order)
+        self.assertEqual(set(caps.pick_ids), set(edges.pick_ids))
+        self.assertEqual(plan.pick.resolve(int(caps.pick_ids[0])).kind, "edge")
+        self.assertIsNone(pick_layer(build_plan(make_snapshot(mode="EDGE")), "id_sewing_caps"))
         self.assertIsNone(pick_layer(plan, "id_sewing"))
 
     def test_plan_cache_and_debug_rebuild(self):

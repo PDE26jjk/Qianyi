@@ -30,6 +30,19 @@ def _redraw_viewports(self, context):
 class QianyiPreferences(bpy.types.AddonPreferences):
     bl_idname = PACKAGE_NAME
 
+    smooth_strokes: BoolProperty(
+        name="Smooth 2D Lines and Points", default=True, update=_redraw_viewports,
+    )
+    show_measurements: BoolProperty(
+        name="Show Measurements", default=True, update=_redraw_viewports,
+    )
+    measurement_font_size: IntProperty(
+        name="Label Size", default=12, min=8, max=28, update=_redraw_viewports,
+    )
+    measurement_precision: IntProperty(
+        name="Decimal Places", default=1, min=0, max=3, update=_redraw_viewports,
+    )
+
     preview_line_color: FloatVectorProperty(
         name="Preview Line Color", subtype='COLOR_GAMMA', size=3,
         default=DEFAULT_PREVIEW_COLOR, min=0.0, max=1.0, update=_redraw_viewports,
@@ -54,6 +67,11 @@ class QianyiPreferences(bpy.types.AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
+        layout.prop(self, "smooth_strokes")
+        row = layout.row(align=True)
+        row.prop(self, "show_measurements")
+        row.prop(self, "measurement_font_size")
+        row.prop(self, "measurement_precision")
         row = layout.row(align=True)
         row.label(text="2D Preview Lines")
         row.prop(self, "preview_line_color", text="")

@@ -2161,6 +2161,26 @@ translations_tuple = (
         ("zh_HANS", "版片需要可编辑的单用户网格，并且 QYSim 不能锁定", (False, ())),
     ),
     (
+        ("*", "Smooth 2D Lines and Points"),
+        (("bpy.types.QianyiPreferences.smooth_strokes",), ()),
+        ("zh_HANS", "平滑 2D 线条与点", (False, ())),
+    ),
+    (
+        ("*", "Show Measurements"),
+        (("bpy.types.QianyiPreferences.show_measurements",), ()),
+        ("zh_HANS", "显示尺寸标注", (False, ())),
+    ),
+    (
+        ("*", "Label Size"),
+        (("bpy.types.QianyiPreferences.measurement_font_size",), ()),
+        ("zh_HANS", "标注字号", (False, ())),
+    ),
+    (
+        ("*", "Decimal Places"),
+        (("bpy.types.QianyiPreferences.measurement_precision",), ()),
+        ("zh_HANS", "小数位数", (False, ())),
+    ),
+    (
         ("*", "2D Preview Lines"),
         (("Qianyi/preferences.py",), ()),
         ("zh_HANS", "2D 操作预览线", (False, ())),

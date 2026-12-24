@@ -3,8 +3,8 @@
 from contextlib import contextmanager
 
 import gpu
-from gpu_extras.batch import batch_for_shader
 
+from . import strokes
 from ..preferences import preview_line_style
 
 
@@ -23,11 +23,8 @@ def preview_stroke(context):
 
 
 def draw_segments(context, positions):
-    with preview_stroke(context) as (color, _):
-        shader = gpu.shader.from_builtin('UNIFORM_COLOR')
-        shader.bind()
-        shader.uniform_float("color", color)
-        batch_for_shader(shader, 'LINES', {"pos": positions}).draw(shader)
+    with preview_stroke(context) as (color, width):
+        strokes.draw('LINES', positions, color, width)
 
 
 def draw_pen_preview(context, state):

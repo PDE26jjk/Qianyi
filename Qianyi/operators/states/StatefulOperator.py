@@ -150,5 +150,7 @@ class StateOperator:
         pass
 
     def _end(self, context):
+        from ...gizmos.measurements import clear
+        clear()
         context.window.cursor_modal_restore()
         self.fini(context)

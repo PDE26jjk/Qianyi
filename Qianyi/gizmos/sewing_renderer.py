@@ -336,6 +336,17 @@ class SewingRenderer(BaseRenderer):
         p2 = self.sewing.pattern2
         if p1 is None or p2 is None:
             return
+        from . import strokes
+        if strokes.enabled():
+            width = gpu.state.line_width_get()
+            for panel, batches in ((p1, self.batch_edges1), (p2, self.batch_edges2)):
+                matrix = panel.calc_matrix()
+                for batch in batches:
+                    strokes.draw_batch(batch, matrix, (*color, alpha), width)
+            if dashed_line and self.ensure_stitch_lines() is not None:
+                strokes.draw_batch(self.batch_stitch_lines, Matrix.Identity(4),
+                                   (*color, alpha), STITCH_LINE_WIDTH)
+            return
         transform_matrix = p1.calc_matrix()
         self.update_model_matrix(transform_matrix)
         for batch in self.batch_edges1:  # loop: one drawn span per batch

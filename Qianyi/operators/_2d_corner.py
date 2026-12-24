@@ -250,6 +250,11 @@ class NODE_OT_corner(Operator2DBase):
                 manager.add_tool_line(corner, self.pattern.pattern_to_view_pos(tangent))
         manager.set_tool_points([(self.pattern, entry["point"], "target")  # the treated corner
                                  for entry in plan["entries"]])
+        from ..gizmos.measurements import show, segment, _digits
+        d = _digits(context)
+        prefix = "" if self.mode == "CHAMFER" else f"R {plan['radius']:.{d}f}   "
+        show(context, [segment(self.pattern.view_points(entry["arc"]["points"]), d, prefix)
+                       for entry in plan["entries"]])
         self.set_status(context, plan)
 
     def set_status(self, context: Context, plan) -> None:

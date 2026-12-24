@@ -3,6 +3,7 @@
 from bpy.types import WorkSpaceTool
 
 from ...declarations import Operators, WorkSpaceTools
+from ..icons import tool_icon
 
 
 class VIEW3D_T_qmyi_fold_brush(WorkSpaceTool):
@@ -12,7 +13,7 @@ class VIEW3D_T_qmyi_fold_brush(WorkSpaceTool):
     bl_label = "Fold Brush"
     bl_description = "Paint a ridge or dent across closed seams during PDNewton free simulation. Hold Ctrl to invert"
     bl_operator = Operators.FoldBrush
-    bl_icon = "brush.sculpt"
+    bl_icon = tool_icon(bl_idname)
     bl_cursor = 'CROSSHAIR'
     bl_keymap = tuple(
         (Operators.FoldBrush, {"type": "LEFTMOUSE", "value": "PRESS", "ctrl": ctrl}, None)

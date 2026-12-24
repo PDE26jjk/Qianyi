@@ -210,6 +210,17 @@ class NODE_OT_sewing_edit(Operator2DBase, StateOperator):
         _edge, _pos, point = sewing.run_place(self.run, places[0])
         set_preview(context, self.project, self.pattern, self.run, places[0], point,
                     places[1], None, self.snapped_mark)
+        if self.other is not None and self.other.sewing is not None:
+            from ..gizmos.measurements import seam, side_length
+            own = sum(abs(item[3]) for item in self.runs) - abs(self.travel) + abs(places[1])
+            try:
+                other = side_length(self.other)
+            except ValueError:
+                pass  # Keep the active run label if the opposite side is incomplete.
+            else:
+                first = self.other.sewing.side1 == self.other
+                anchor = context.region.view2d.region_to_view(*self.pointer_region)
+                seam(context, anchor, other if first else own, own if first else other)
         if context.area is not None:
             context.area.tag_redraw()
 

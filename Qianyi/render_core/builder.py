@@ -549,6 +549,7 @@ def _base_pick(snapshot: DocumentSnapshot, prepared: List[_Prepared],
                  if pattern.draw]
         positions, indices, pick_ids = [], [], []
         offset = 0
+        caps, cap_ids = [], []
         for prep in drawn:  # one edge id per path and pattern
             if not len(prep.line_points):
                 continue
@@ -559,7 +560,19 @@ def _base_pick(snapshot: DocumentSnapshot, prepared: List[_Prepared],
             positions.append(prep.line_points)
             indices.append(_shift(prep.line_segments, offset))
             pick_ids.append(path_ids[prep.line_path_of_point])
+            if mode == "SEWING":
+                # Butt caps can miss the exact corner after view-to-pixel rounding.
+                valid = np.diff(prep.line_offsets) >= 2
+                ends = np.column_stack((prep.line_offsets[:-1], prep.line_offsets[1:] - 1))[valid]
+                caps.append(prep.line_points[ends.ravel()])
+                cap_ids.append(np.repeat(path_ids[valid], 2))
             offset += prep.line_points.shape[0]
+        if caps:
+            # Draw before edges so the fallback never replaces a valid segment hit.
+            cap = _pick_layer("id_sewing_caps", LayerKind.ID_EDGE, Primitive.POINTS,
+                              _concat(caps, 2), None, _concat_ids(cap_ids), 9, size=3.0)
+            if cap is not None:
+                layers.append(cap)
         layer = _pick_layer("id_edge", LayerKind.ID_EDGE, Primitive.LINES,
                             _concat(positions, 2), _concat_indices(indices),
                             _concat_ids(pick_ids), 10, width=10.0)

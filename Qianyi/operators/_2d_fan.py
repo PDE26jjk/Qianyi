@@ -176,6 +176,10 @@ class NODE_OT_fan(Operator2DBase):
             manager.set_tool_points([
                 (pattern, tuple(self.pivot_location), "pivot"),
                 (pattern, tuple(self.target_location), "target")])
+            from ..gizmos.measurements import show, mm, _digits
+            spread = 2 * plan["radius"] * math.sin(abs(plan["angle"]) * .5)
+            show(context, [(pattern.pattern_to_view_pos(self.target_location), (0, 1),
+                            f"{math.degrees(plan['angle']):.1f}°   ↔ {mm(spread, _digits(context))}")])
             # What the pattern would look like: the whole outline the command
             # would leave behind, drawn as one polyline - an outline has a
             # sample per few millimetres, so a segment at a time would crawl.

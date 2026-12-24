@@ -164,6 +164,8 @@ class NODE_OT_edge_mode_move(Operator2DBase, StateOperator):
                 p.update_offset(offset, self.drag_pattern)
             for mc in self.moving_curves:
                 mc.update()
+            from ..gizmos.measurements import move
+            move(context, co, offset, self.moving_curves, self.drag_pattern)
 
             context.area.tag_redraw()
 
@@ -206,6 +208,8 @@ class NODE_OT_edge_mode_move(Operator2DBase, StateOperator):
                 self.error = str(error)
                 self.plans = []
             preview(self.plans)
+            from ..gizmos.measurements import move
+            move(ctx, view, np.subtract(view, self.start_view))
             ctx.area.header_text_set(self.error)
             ctx.area.tag_redraw()
         state.data_change_cb.append(update)

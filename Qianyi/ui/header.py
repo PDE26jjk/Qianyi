@@ -57,6 +57,10 @@ def header_append(self, context):
         # the drawing; stress and debug read the colours the engine wrote into
         # each mesh, so they say so while no frame has produced any.
         row.prop(qmyi, "pattern_display_mode", text="")
+        from ..gizmos.measurements import preferences
+        prefs = preferences(context)
+        if prefs is not None:
+            row.prop(prefs, "show_measurements", text="", icon='DRIVER_DISTANCE', toggle=True)
         if qmyi.pattern_display_mode in ('STRESS', 'DEBUG') and not _has_any_debug_colors():
             row.label(text="no simulation data yet", icon='ERROR')
         # The same button the outliner and the UV editor use for their selection

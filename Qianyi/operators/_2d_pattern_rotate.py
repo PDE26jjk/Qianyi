@@ -96,6 +96,8 @@ class NODE_OT_pattern_rotate(Operator2DBase, StateOperator):
             dy = co[1] - self.pivot_location[1]
             current_angle = math.atan2(dy, dx)
             delta_angle = current_angle - self.initial_angle
+            from ..gizmos.measurements import show
+            show(context, [(co, (0, 1), f"{math.degrees(math.remainder(delta_angle, math.tau)):+.1f}°")])
             # 计算用于平移锚点的旋转矩阵
             cos_a = math.cos(delta_angle)
             sin_a = math.sin(delta_angle)

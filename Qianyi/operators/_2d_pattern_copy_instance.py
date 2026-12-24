@@ -71,6 +71,8 @@ class NODE_OT_pattern_copy_instance(Operator2DBase, StateOperator):
             offset = np.array((co[0] - self.origin_mouse_location[0],
                                co[1] - self.origin_mouse_location[1]))
             self.new_anchors = self.src_anchors + offset
+            from ..gizmos.measurements import move
+            move(context, co, offset)
             _context.area.tag_redraw()
 
         p1state.data_change_cb.append(on_mouse)

@@ -15,6 +15,7 @@ from ..model.qianyi_project import QianyiProject, edge_click_fraction, edge_poin
 from ..utilities.console import console
 from .edit_gizmos import Point, Line, Rect
 from .preview import draw_segments, preview_stroke
+from . import strokes
 from .moving_curve import MovingCurve, MovingCurveWhole
 from .pattern_renderer import PatternRenderer
 from .points_renderer import PointsRenderer
@@ -116,6 +117,8 @@ def fabric_fill_color(pattern, alpha=0.5):
 class TempDrawManager:
     def __init__(self):
         self.last_edit_mode = None
+        self.dimensions = None
+        self.dimension_cache = None
         self.symmetry_preview = []
         self.symmetry_source = []
         self.symmetry_axis = None
@@ -231,6 +234,7 @@ class TempDrawManager:
         self.symmetry_axis = None
         self.points.clear()
         self.lines.clear()
+        self.dimensions = None
         self.moving_curves.clear()
         self.tool_points.clear()
         self.tool_lines.clear()
@@ -248,6 +252,8 @@ class TempDrawManager:
         with them: it names objects an undo has replaced.
         """
         self.snapshot_source.clear()
+        self.dimensions = None
+        self.dimension_cache = None
         self.plan_builder.clear()
         self.render_adapter.clear()
         self.last_render_plan = None
@@ -299,6 +305,7 @@ class TempDrawManager:
 
     def clear_tool_preview(self) -> None:
         """Drop everything a tool drew: its points and its lines."""
+        self.dimensions = None
         self.symmetry_preview = []
         self.tool_points = []
         self.tool_lines.clear()
@@ -800,14 +807,12 @@ class TempDrawManager:
             self.pick_table = table
             self.pick_entries = plan.pick.entries
         self.pick_of_id = self.pick_table
-        screen_framebuffer = gpu.state.active_framebuffer_get()
         try:
             with self.id_texture.bind():
                 framebuffer = gpu.state.active_framebuffer_get()
                 framebuffer.clear(color=(0.0, 0.0, 0.0, 1.0))
                 self.render_adapter.draw(context, plan, id_pass=True)
         finally:
-            screen_framebuffer.bind()
             gpu.state.blend_set("ALPHA")
             gpu.state.line_width_set(1.0)
             gpu.state.point_size_set(1.0)
@@ -818,7 +823,7 @@ class TempDrawManager:
         self.last_id_mode_state = mode_state
         self.defer_id_for_transform = False
 
-    def draw_sewing_points(self, shader, project) -> None:
+    def draw_sewing_points(self, project) -> None:
         """Draw the points of every chain a half can be snapped to.
 
         A dragged end snaps to the points of the chain its half runs on, so they
@@ -827,8 +832,6 @@ class TempDrawManager:
         pointer only ever picks what that pass drew - so a point here is seen and
         never taken, which is what makes it a reading aid rather than a target.
         """
-        gpu.state.point_size_set(SEWING_POINT_SIZE)
-        shader.uniform_float("color", SEWING_POINT_COLOR)
         gpu.matrix.push()
         try:
             for pattern in project.patterns:  # loop: one member of a chain per step
@@ -839,7 +842,7 @@ class TempDrawManager:
                     continue
                 # Every member draws its own chain, in its own place.
                 gpu.matrix.load_matrix(pattern.calc_matrix())
-                batch_for_shader(shader, 'POINTS', {"pos": points}).draw(shader)
+                strokes.draw("POINTS", points, SEWING_POINT_COLOR, SEWING_POINT_SIZE)
         finally:
             gpu.matrix.pop()
 
@@ -917,7 +920,6 @@ class TempDrawManager:
 
     def draw_hover(self, qmyi):
         """Highlight the object under the pointer."""
-        shader = self.uniform_color_shader
         # Whether the object is still there is settled by retire_dead_hover at
         # the top of the frame, from the identity map. Asking the object for its
         # index here cost a path_from_id() on every frame and could not have
@@ -950,7 +952,7 @@ class TempDrawManager:
                     seam = obj.sewing
                     if seam is not None and seam.renderer is not None:
                         gpu.matrix.load_matrix(create_2d_matrix())
-                        gpu.state.line_width_set(20.)
+                        gpu.state.line_width_set(16.0)
                         seam.renderer.draw(dashed_line=bool(obj.is_selected))
                     return
                 # offset = [0., 0.]
@@ -972,41 +974,13 @@ class TempDrawManager:
                 # gpu.matrix.translate((offset[0], offset[1], 0.0))
                 gpu.matrix.load_matrix(p.calc_matrix())
                 if isinstance(obj, Edge2D):
-                    gpu.state.point_size_set(5.0)
-                    # console.info("edge", obj)
-                    # obj.renderer.draw((1, 1, 1, 1), 10)
-                    shader.uniform_float("color", (1, 1, 1, 1))
-                    render_points = []
-                    if obj.render_points is None:
-                        console.debug("hover edge has no render points: ", obj)
-                        return
-                    # raise Exception(obj.get_temp_data(), global_data.temp_data)
-                    render_points.extend(obj.render_points)
-                    line_batch = batch_for_shader(
-                        shader, 'LINE_STRIP',
-                        {"pos": render_points},
-                    )
-                    line_batch.draw(shader)
+                    if obj.render_points is not None:
+                        strokes.draw('LINE_STRIP', obj.render_points, (1, 1, 1, 1), 2.)
                 elif isinstance(obj, Vertex2D):
-                    v: Vertex2D = obj
-                    shader.uniform_float("color", (1, 1, 1, 1))
-                    gpu.state.point_size_set(10.0)
-                    point_batch = batch_for_shader(
-                        shader, 'POINTS',
-                        {"pos": [v.co, v.co]},
-                    )
-                    point_batch.draw(shader)
+                    strokes.draw('POINTS', [obj.co], (1, 1, 1, 1), 10.)
                 elif isinstance(obj, Pattern):
-                    p: Pattern = obj
-                    line_batch = batch_for_shader(
-                        shader, 'LINE_LOOP',
-                        {"pos": p.render_points},
-                    )
-                    gpu.state.blend_set("ALPHA")
-                    line_color = (0.8, 0.8, 0.8, 1)
-                    gpu.state.line_width_set(3.0)
-                    shader.uniform_float("color", line_color)
-                    line_batch.draw(shader)
+                    if obj.render_points is not None:
+                        strokes.draw('LINE_LOOP', obj.render_points, (0.8, 0.8, 0.8, 1), 3.)
                 # console.info("hover",obj)
             finally:
                 gpu.matrix.pop()
@@ -1036,10 +1010,8 @@ class TempDrawManager:
         """Draw small transient previews that are not part of the cached plan."""
         if self.uniform_color_shader is None:
             self.uniform_color_shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-        shader = self.uniform_color_shader
-
         if qmyi.edit_mode == "SEWING":
-            self.draw_sewing_points(shader, project)
+            self.draw_sewing_points(project)
             if qmyi.edit_sub_mode == "ADD_SEWING1":
                 self._draw_sewing_preview(context, project)
 
@@ -1057,26 +1029,21 @@ class TempDrawManager:
         if (self.lines or self.tool_lines or self.tool_polyline or self.moving_curves
                 or self.symmetry_axis is not None or self.symmetry_preview):
             with preview_stroke(context) as (color, width):
-                shader = self.uniform_color_shader
-                shader.bind()
-                shader.uniform_float("color", color)
                 if self.lines or self.tool_lines:
                     coords = [p for line in (*self.lines, *self.tool_lines)
                               for p in (line.p1, line.p2)]
-                    batch_for_shader(shader, "LINES", {"pos": coords}).draw(shader)
+                    strokes.draw("LINES", coords, color, width)
                 if self.tool_polyline and len(self.tool_polyline) > 1:
-                    batch_for_shader(shader, "LINE_STRIP", {"pos": self.tool_polyline}).draw(shader)
+                    strokes.draw("LINE_STRIP", self.tool_polyline, color, width)
                 if self.symmetry_axis is not None:
-                    batch_for_shader(shader, "LINES", {"pos": self.symmetry_axis}).draw(shader)
+                    strokes.draw("LINES", self.symmetry_axis, color, width)
                 for path in self.symmetry_preview:
-                    batch_for_shader(shader, "LINE_STRIP", {"pos": path}).draw(shader)
+                    strokes.draw("LINE_STRIP", path, color, width)
                 if self.symmetry_preview and self.symmetry_source:
                     # Mark the kept side without recoloring the preview curves.
                     markers = [path[len(path) // 2] for path in self.symmetry_source if len(path)]
                     if markers:
-                        shader.uniform_float("color", TOOL_TARGET_COLOR)
-                        gpu.state.point_size_set(max(12, width + 4))
-                        batch_for_shader(shader, "POINTS", {"pos": markers}).draw(shader)
+                        strokes.draw("POINTS", markers, TOOL_TARGET_COLOR, max(12, width + 4))
                 for moving_curve in self.moving_curves:
                     moving_curve.renderer.draw_instances(
                         color, width, handles=True, handle_color=color)
@@ -1164,10 +1131,12 @@ class TempDrawManager:
                 project.refresh_patterns()
                 break
 
+        from .measurements import draw as draw_measurements
         if self.use_batched_renderer:
             self._draw_batched(context, project, qmyi)
             self.last_edit_mode = qmyi.edit_mode
             self.draw_hover(qmyi)
+            draw_measurements(context)
             self.draw_id(context)
             _publish_frame_time(time.time() - draw_start_time)
             return
@@ -1309,7 +1278,7 @@ class TempDrawManager:
             # Every sewing tool snaps to the points of a chain - drawing one,
             # moving one, or joining two edges - so they are shown for the whole
             # mode rather than for one of its sub-modes.
-            self.draw_sewing_points(shader, project)
+            self.draw_sewing_points(project)
         points_renderer.draw(SELECTED_VERTEX_COLOR, 10)
 
         self._draw_tool_previews(context)
@@ -1322,6 +1291,7 @@ class TempDrawManager:
         # console.info(f"hover: {(time.time() - start_time) * 1000}")
         # start_time = time.time()
 
+        draw_measurements(context)
         self.draw_id(context)
         # console.info(f"id: {(time.time() - start_time) * 1000}")
         # start_time = time.time()

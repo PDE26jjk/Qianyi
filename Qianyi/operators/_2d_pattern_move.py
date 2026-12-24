@@ -59,6 +59,8 @@ class NODE_OT_pattern_move(Operator2DBase, StateOperator):
             offset = list(co)
             offset[0] -= loc[0]
             offset[1] -= loc[1]
+            from ..gizmos.measurements import move
+            move(context, co, offset)
             for item in self.project.selected_patterns:
                 if item.uuid in self.origin_pattern_locations:
                     obj = global_data.get_obj_by_uuid(item.uuid, check_uuid=False)

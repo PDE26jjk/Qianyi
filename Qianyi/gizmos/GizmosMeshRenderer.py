@@ -102,6 +102,7 @@ class MeshRenderer:
             self.color_shader = self._create_color_shader()
         self.ubo = gpu.types.GPUUniformBuf(np.zeros(16, dtype=np.float32).tobytes())
         self.batch_line = None
+        self.batch_wire = None
         self.batch_triangle = None
         self.batch_color_triangle = None
         self._color_values = None
@@ -213,6 +214,15 @@ class MeshRenderer:
         # .ravel() 将 2D 数组展平为 1D，因为 foreach_get 需要平铺的数据
         mesh.vertices.foreach_get("co", vertices.ravel())
         vertices *= 1000.
+        self.batch_wire = None
+        # Large triangulations amortize a second, non-indexed XY stream
+        # (24 bytes per triangle). Small panels keep the indexed edge batch.
+        if (len(triangles) >= 50000 and len(mesh.loops) == len(triangles) * 3
+                and len(mesh.polygons) == len(triangles)):
+            from . import strokes
+            xy = np.ascontiguousarray(vertices[:, :2])
+            self.batch_wire = batch_for_shader(strokes.mesh_shader(), 'TRIS',
+                                               {"pos": np.take(xy, triangles.ravel(), axis=0)})
         # --- 2. 获取边索引 (Nx2) ---
         edges = np.empty((len(mesh.edges), 2), dtype=np.int32)
         mesh.edges.foreach_get("vertices", edges.ravel())
@@ -356,6 +366,20 @@ class MeshRenderer:
         self.shader.bind()
 
         transform_matrix = self.pattern.calc_matrix()
+        from . import strokes
+        if strokes.enabled():
+            color = (0.843, 0.596, 0.153, 1.0) if selected else (1.0, 1.0, 1.0, 0.5)
+            if self.batch_wire is not None:
+                with gpu.matrix.push_pop():
+                    gpu.matrix.multiply_matrix(transform_matrix)
+                    shader = strokes.mesh_shader()
+                    shader.bind()
+                    shader.uniform_float("color", color)
+                    self.batch_wire.draw(shader)
+                return
+            transform_matrix[2][2] = 0.
+            strokes.draw_batch(self.batch_line, transform_matrix, color, 1.)
+            return
         self._use_model_matrix(self.shader, transform_matrix)
         if selected:
             self.shader.uniform_float("color", (0.843, 0.596, 0.153, 1.0))

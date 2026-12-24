@@ -9,6 +9,7 @@ from mathutils import Matrix
 from ..utilities.console import console
 from ..model.model_data import owner_pattern
 from .base_renderer import BaseRenderer
+from . import strokes
 from .moving_curve import MovingCurve
 from .. import global_data
 from ..utilities.coords_transform import create_2d_matrix
@@ -98,6 +99,9 @@ class CurveRenderer(BaseRenderer):
 
         transform_matrix = pattern.calc_matrix()
 
+        if not draw_id and strokes.enabled():
+            strokes.draw_batch(self.batch, transform_matrix, color, thickness)
+            return
         self.update_model_matrix(transform_matrix)
         self.shader.uniform_float("color", color)
         self.batch.draw(self.shader)
@@ -122,6 +126,13 @@ class CurveRenderer(BaseRenderer):
         if not patterns:
             return
 
+        if strokes.enabled():
+            for pattern in patterns:
+                matrix = pattern.calc_matrix()
+                strokes.draw_batch(self.batch, matrix, color, thickness)
+                if handles:
+                    self._smooth_handles(matrix, handle_color, thickness)
+            return
         gpu.state.blend_set('ALPHA')
         gpu.state.line_width_set(thickness)
         self.shader.bind()
@@ -133,6 +144,16 @@ class CurveRenderer(BaseRenderer):
             self.batch.draw(self.shader)
             if handles:
                 self.draw_handles(handle_color, thickness, pattern=pattern)
+
+    def _smooth_handles(self, matrix, color, thickness):
+        edge = getattr(self, "moving_edge", None) or self.edge
+        if edge.handle1_type == edge.handle2_type == "VECTOR":
+            return
+        strokes.draw_batch(self.handles_line_batch, matrix, color, thickness)
+        for kind, batch in ((edge.handle1_type, self.handle1_point_batch),
+                            (edge.handle2_type, self.handle2_point_batch)):
+            if kind != "VECTOR":
+                strokes.draw_batch(batch, matrix, (1, 1, 1, 1), thickness * 2, points=True)
 
     def draw_handles(self, color=(1.0, 1.0, 1.0, 0.5), thickness=1.0, draw_id=False,
                      pattern=None, handle_ids=None):
@@ -163,6 +184,9 @@ class CurveRenderer(BaseRenderer):
         self.shader.bind()
 
         transform_matrix = pattern.calc_matrix()
+        if not draw_id and strokes.enabled():
+            self._smooth_handles(transform_matrix, color, thickness)
+            return
 
         self.update_model_matrix(transform_matrix)
         self.shader.uniform_float("color", color)
@@ -231,6 +255,10 @@ class MovingCurveRenderer(CurveRenderer):
         self.shader.uniform_float("color", color)
 
         transform_matrix = create_2d_matrix(offset=offset)
+        if strokes.enabled():
+            strokes.draw_batch(self.batch, transform_matrix, color, thickness)
+            self._smooth_handles(transform_matrix, color, thickness)
+            return
         self.update_model_matrix(transform_matrix)
         self.batch.draw(self.shader)
         gpu.state.point_size_set(thickness * 2)

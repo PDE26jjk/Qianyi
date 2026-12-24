@@ -153,6 +153,10 @@ class PatternRenderer(BaseRenderer):
         final_scale_x = scale[0] * (-1 if mirror else 1)
         final_scale_y = scale[1]
         model_mat = create_2d_matrix(scale=(final_scale_x, final_scale_y), rotation=rotation, offset=anchor)
+        from . import strokes
+        if strokes.enabled():
+            strokes.draw_batch(self.batch_edge, model_mat, color, thickness)
+            return
         self.update_model_matrix(model_mat)
         self.shader.uniform_float("color", color)
         self.batch_edge.draw(self.shader)

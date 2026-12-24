@@ -224,7 +224,9 @@ class SilhouetteGuide:
                           float(project.silhouette_opacity)))
             self.batch_fill.draw(self.shader)
         if self.batch_mesh is not None and len(color) >= 3:
-            self.shader.uniform_float(
-                "color", (color[0], color[1], color[2],
-                          float(project.silhouette_mesh_opacity)))
-            self.batch_mesh.draw(self.shader)
+            from . import strokes
+            tint = (*color[:3], float(project.silhouette_mesh_opacity))
+            shader = strokes.bind_lines(1., tint) if strokes.enabled() else self.shader
+            if shader is self.shader:
+                shader.uniform_float("color", tint)
+            self.batch_mesh.draw(shader)

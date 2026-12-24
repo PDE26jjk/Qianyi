@@ -31,6 +31,10 @@ class PointsRenderer(BaseRenderer):
     def draw(self, color=(1, 1, 1, 1), point_size=1):
         if not self.points:
             return
+        from . import strokes
+        if strokes.enabled():
+            strokes.draw('POINTS', [p[:2] for p in self.points], color, point_size)
+            return
         if self.batch is None:
             self.create_batch()
         gpu.state.blend_set('ALPHA')

@@ -44,6 +44,8 @@ class NODE_OT_pattern_create_by_pen(Operator2DBase, StateOperator):
             if _self.moving_curves:
                 for mc in _self.moving_curves:
                     mc.update()
+                from ..gizmos.measurements import pen
+                pen(context, _self.moving_curves)
             context.area.tag_redraw()
 
         p1state.data_change_cb.append(cb1)

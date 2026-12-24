@@ -51,6 +51,8 @@ class NODE_OT_add_poly(Operator, StateOperator):
 
         def cb2(_self, _context):
             self.rect.set_p2(region2view_coord(context, _self.point_position))
+            from ..gizmos.measurements import rectangle
+            rectangle(context, self.rect)
             context.area.tag_redraw()
 
         p2state.data_change_cb.append(cb2)

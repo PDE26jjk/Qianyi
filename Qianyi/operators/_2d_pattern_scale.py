@@ -92,6 +92,14 @@ class NODE_OT_pattern_scale(Operator2DBase, StateOperator):
             dy = co[1] - self.pivot_location[1]
             current_dist = math.sqrt(dx * dx + dy * dy)
             self.current_scale_factor = current_dist / self.initial_dist
+            from ..gizmos.measurements import show, _digits
+            text = f"{self.current_scale_factor:.1%}"
+            if len(self.selected_uuids) == 1:
+                lo, hi = next(iter(self.pattern_set)).get_bbox()
+                w, h = (hi - lo) * self.current_scale_factor
+                d = _digits(context)
+                text += f"   {w:.{d}f} × {h:.{d}f} mm"
+            show(context, [(co, (0, 1), text)])
             _context.area.tag_redraw()
 
         p1state.data_change_cb.append(cb_scale)

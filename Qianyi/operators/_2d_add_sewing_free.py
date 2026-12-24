@@ -168,6 +168,12 @@ def set_preview(context, project, pattern, run, start_distance, start_point, tra
             except ValueError:
                 pass
     manager.set_tool_points(entries)
+    from ..gizmos.measurements import seam
+    anchor = pattern.pattern_to_view_pos(walked["end_point"] if abs(float(travel)) > 1e-9 else start_point)
+    if first:
+        seam(context, anchor, first["travel"], travel)
+    else:
+        seam(context, anchor, travel)
 
 
 class NODE_OT_add_sewing_free(Operator2DBase, StateOperator):

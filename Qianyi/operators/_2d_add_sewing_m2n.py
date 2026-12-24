@@ -244,6 +244,12 @@ class NODE_OT_add_sewing_m2n(Operator2DBase, StateOperator):
                        "start": last["start"], "travel": last["travel"]}
         set_preview(context, self.project(context), self.pattern, self.run,
                     self.start_distance, self.start_point, self.travel, waiting)
+        if held:
+            from ..gizmos.measurements import seam
+            totals = [sum(abs(item["travel"]) for item in runs) for runs in held["runs"]]
+            totals[held["which"] - 1] += abs(self.travel)
+            anchor = context.region.view2d.region_to_view(*self.pointer)
+            seam(context, anchor, totals[0], totals[1] if held["which"] == 2 else None)
         if context.area is not None:
             context.area.tag_redraw()
 

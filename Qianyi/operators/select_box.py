@@ -91,13 +91,10 @@ def draw_callback_px(self, context):
         (end, Vector((start.x, end.y))),  # 上边
         (Vector((start.x, end.y)), start),  # 左边
     ]
-    for p1, p2 in corners:
-        dash_pts = generate_dashed_points(p1, p2, dash_len=6, gap_len=4)
-        if len(dash_pts) >= 2:
-            dash_batch = batch_for_shader(shader, "LINES", {"pos": dash_pts})
-            shader.bind()
-            shader.uniform_float("color", border_color)
-            dash_batch.draw(shader)
+    from ..gizmos import strokes
+    dashes = [point for p1, p2 in corners
+              for point in generate_dashed_points(p1, p2, dash_len=6, gap_len=4)]
+    strokes.draw('LINES', dashes, border_color, 1.5)
     # ── 恢复 OpenGL 默认值 ──
     gpu.state.line_width_set(1.0)
     gpu.state.blend_set("NONE")

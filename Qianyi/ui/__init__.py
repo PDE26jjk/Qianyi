@@ -15,7 +15,7 @@ from .panels.silhouette import QY_PT_silhouette
 from .panels_3d.simulation import QY_PT_simulation, SimulationNextNframesOperator, SimulationToNframesOperator
 from .panels_3d.simulation_object import (QY_PT_simulation_object, SimulationDataRefreshOperator,
                                          QMYI_OT_reset_pattern_simulation, QMYI_OT_zero_pattern_layers)
-from .panels_3d import simulation_params
+from .panels_3d import simulation_params, frame_cache
 from .panels_3d.overlays import QY_PT_view3d_overlays
 
 classes = [
@@ -46,6 +46,7 @@ classes = [
     QY_PT_simulation_object,
     QY_PT_view3d_overlays,
     *simulation_params.classes,
+    *frame_cache.classes,
 ]
 
 
@@ -55,6 +56,7 @@ def register():
 
     from .panels import gc_cache
     gc_cache.setup(True)
+    frame_cache.setup(True)
     bpy.types.NODE_HT_header.append(header_append)
     bpy.types.NODE_MT_editor_menus.append(header_prepend)
     # bpy.types.NODE_PT_active_node_generic.append(node_info_append)
@@ -62,6 +64,7 @@ def register():
 
 def unregister():
     from .panels import gc_cache
+    frame_cache.setup(False)
     gc_cache.setup(False)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

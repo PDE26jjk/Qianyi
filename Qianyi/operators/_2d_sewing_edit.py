@@ -25,6 +25,7 @@ from bpy.props import FloatVectorProperty
 from bpy.types import Context, Event
 from bpy.utils import register_classes_factory
 
+from ..utilities.canvas_zoom import canvas_point
 from .. import global_data
 from ..declarations import Operators
 from ..model import sewing_geometry as sewing
@@ -219,7 +220,7 @@ class NODE_OT_sewing_edit(Operator2DBase, StateOperator):
                 pass  # Keep the active run label if the opposite side is incomplete.
             else:
                 first = self.other.sewing.side1 == self.other
-                anchor = context.region.view2d.region_to_view(*self.pointer_region)
+                anchor = canvas_point(context.region, *self.pointer_region)
                 seam(context, anchor, other if first else own, own if first else other)
         if context.area is not None:
             context.area.tag_redraw()

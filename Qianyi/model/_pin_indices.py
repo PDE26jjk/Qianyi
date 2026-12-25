@@ -25,9 +25,14 @@ _DEFORM = np.dtype([("address", "<u8"), ("count", "<i4"), ("flag", "<i4")])
 _DEFORM_TYPE = 2
 
 
+def verified_mesh_layout():
+    return (sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8
+            and (bpy.app.version, bpy.app.build_hash) in _VERIFIED
+            and threading.current_thread() is threading.main_thread())
+
+
 def _reader():
-    if (sys.platform != "win32" or ctypes.sizeof(ctypes.c_void_p) != 8
-            or (bpy.app.version, bpy.app.build_hash) not in _VERIFIED):
+    if not verified_mesh_layout():
         return None
     try:
         kernel = ctypes.WinDLL("kernel32")

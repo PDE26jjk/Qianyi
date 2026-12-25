@@ -84,38 +84,36 @@ class DebugDrawManager3D:
 
     def _get_lighting_shader(self):
         if 'lighting' not in self._shaders:
-            # Blender's GPUShader auto-injects ModelViewMatrix / ProjectionMatrix / NormalMatrix.
-            vert = '''
-            in vec3 pos;
-            in vec3 nor;
-            out vec3 v_normal;
-            out vec3 v_view;
-            void main() {
-                v_normal = normalize(NormalMatrix * nor);
-                vec4 mv_pos = ModelViewMatrix * vec4(pos, 1.0);
-                v_view = -mv_pos.xyz;
-                gl_Position = ProjectionMatrix * mv_pos;
-            }
-            '''
-            frag = '''
-            uniform vec4 color;
-            uniform vec3 light_dir;
-            in vec3 v_normal;
-            in vec3 v_view;
-            out vec4 fragColor;
-            void main() {
-                vec3 N = normalize(v_normal);
-                vec3 L = normalize(light_dir);
-                vec3 V = normalize(v_view);
-                vec3 H = normalize(L + V);
-                float diff = max(dot(N, L), 0.0);
-                float spec = pow(max(dot(N, H), 0.0), 32.0) * 0.25;
-                float ambient = 0.25;
-                vec3 c = color.rgb * (ambient + diff) + vec3(spec);
-                fragColor = vec4(c, color.a);
-            }
-            '''
-            self._shaders['lighting'] = gpu.types.GPUShader(vert, frag)
+            info = gpu.types.GPUShaderCreateInfo()
+            info.vertex_in(0, 'VEC3', "pos")
+            info.vertex_in(1, 'VEC3', "nor")
+            info.push_constant('MAT4', "ModelViewProjectionMatrix")
+            info.push_constant('VEC4', "eye")
+            info.push_constant('VEC4', "color")
+            info.push_constant('VEC3', "light_dir")
+            interface = gpu.types.GPUStageInterfaceInfo("QianyiDebugSurface")
+            interface.smooth('VEC3', "v_normal")
+            interface.smooth('VEC3', "v_view")
+            info.vertex_out(interface)
+            info.fragment_out(0, 'VEC4', "fragColor")
+            info.vertex_source("""
+                void main() {
+                    v_normal = nor;
+                    v_view = eye.xyz - eye.w * pos;
+                    gl_Position = ModelViewProjectionMatrix * vec4(pos, 1.0);
+                }
+            """)
+            info.fragment_source("""
+                void main() {
+                    vec3 N = normalize(v_normal);
+                    vec3 L = normalize(light_dir);
+                    vec3 H = normalize(L + normalize(v_view));
+                    float diff = max(dot(N, L), 0.0);
+                    float spec = pow(max(dot(N, H), 0.0), 32.0) * 0.25;
+                    fragColor = vec4(color.rgb * (0.25 + diff) + vec3(spec), color.a);
+                }
+            """)
+            self._shaders['lighting'] = gpu.shader.create_from_info(info)
         return self._shaders['lighting']
 
     # ------------------------------------------------------------------ add API
@@ -451,8 +449,12 @@ class DebugDrawManager3D:
         if not self._meshes_shaded:
             return
         shader = self._get_lighting_shader()
-        prev_cull = gpu.state.cull_face_get()
-        gpu.state.cull_face_set('NONE')  # double-sided for debug visualization
+        # Geometry and normals are in world space. In orthographic views the
+        # viewing direction is constant over the entire surface.
+        view = gpu.matrix.get_model_view_matrix().inverted_safe()
+        perspective = gpu.matrix.get_projection_matrix()[3][3] == 0.
+        eye = view.translation if perspective else view.col[2].xyz
+        light = view.to_3x3() @ self._light_dir
         for verts, normals, tris, color, depth in self._meshes_shaded:
             if not tris:
                 continue
@@ -463,7 +465,8 @@ class DebugDrawManager3D:
                                      indices=tris)
             shader.bind()
             shader.uniform_float("color", self._apply_alpha(color))
-            shader.uniform_float("light_dir", tuple(self._light_dir))
+            shader.uniform_float("eye", (*eye, float(perspective)))
+            shader.uniform_float("light_dir", tuple(light))
             if self._global_alpha < 1.0:
                 gpu.state.depth_mask_set(False)
                 gpu.state.depth_test_set('LESS_EQUAL' if self._xray_depth_test else 'NONE')
@@ -471,7 +474,6 @@ class DebugDrawManager3D:
                 gpu.state.depth_mask_set(depth)
                 gpu.state.depth_test_set('LESS_EQUAL' if depth else 'NONE')
             batch.draw(shader)
-        gpu.state.cull_face_set(prev_cull)
 
     def _draw_texts(self, context):
         if not self._texts:

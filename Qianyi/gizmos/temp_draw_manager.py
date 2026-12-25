@@ -1,4 +1,3 @@
-import ctypes
 import os
 import time
 from typing import List
@@ -316,13 +315,6 @@ class TempDrawManager:
         self.tool_owner = self.active_tool_id()
         self.tool_polyline = [tuple(point) for point in points]
 
-    @staticmethod
-    def get_v2d_cur(region):
-        pointer = region.view2d.as_pointer()
-        v2d_floats = (ctypes.c_float * 8).from_address(pointer)
-        xmin, xmax, ymin, ymax = v2d_floats[4:8]
-        return np.array(((xmin, ymin), (xmax, ymax)))
-
     def draw_offscreen_thumbnail(self, offscreen, region, position='bottom_right', size=600, margin=10):
         """
         在指定区域绘制GPUOffScreen的缩略图
@@ -362,10 +354,8 @@ class TempDrawManager:
         x1 = x0 + sizex
         y1 = y0 + sizey
 
-        cur = self.get_v2d_cur(region)
-        pos = np.array(((x0, y0), (x1, y1)))
-        pos = pos / np.array((region.width, region.height)) * (cur[1] - cur[0]) + cur[0]
-        (x0, y0), (x1, y1) = pos
+        x0, y0 = region.view2d.region_to_view(int(x0), int(y0))
+        x1, y1 = region.view2d.region_to_view(int(x1), int(y1))
         # 创建绘制纹理的着色器
         shader = gpu.shader.from_builtin('IMAGE')
 
@@ -413,7 +403,7 @@ class TempDrawManager:
         b = int(round(b * 255.0))
         a = int(round(a * 255.0))
         u = ((r << 24) | (g << 16) | (b << 8) | a)
-        return ctypes.c_int32(u).value
+        return u - (1 << 32) if u >= (1 << 31) else u
 
     def picked_pattern(self):
         """The pattern under the pointer, or None.
@@ -628,8 +618,9 @@ class TempDrawManager:
         try:
             width = context.region.width
             height = context.region.height
-            lower = view2d.region_to_view(0, 0)
-            upper = view2d.region_to_view(width, height)
+            from ..utilities.canvas_zoom import canvas_point
+            lower = canvas_point(context.region, 0, 0)
+            upper = canvas_point(context.region, width, height)
             return (round(float(lower[0]), 5), round(float(lower[1]), 5),
                     round(float(upper[0]), 5), round(float(upper[1]), 5))
         except Exception:

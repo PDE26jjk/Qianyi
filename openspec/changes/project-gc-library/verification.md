@@ -1,6 +1,6 @@
 # Project GC Library verification
 
-The previous standalone knife-pleat fixture remains documented in [the physical probe](../../../docs/knife-pleat-probe.md). This implementation pass was limited to authoring, generated meshes, stitch pairs and optional initial coordinates. No solver run was requested for the new components. Do not infer drape quality from a valid seam graph.
+The previous standalone knife-pleat fixture remains documented in [the physical probe](../../../docs/knife-pleat-probe.md). The initial implementation pass was limited to authoring, generated meshes, stitch pairs and optional initial coordinates. No solver run was requested for the new components. Do not infer drape quality from a valid seam graph.
 
 ## Checks
 
@@ -21,6 +21,25 @@ Three explicit publications per case against an already created scene. Each revi
 
 These timings are indicative. They precede the final installed-component fixes. Interactive parameter changes can block while remeshing. Direct numeric entry or deferred mesh updates are preferable for dense garments.
 
-## Remaining physical work
+## Solver lifecycle and release checks
 
-Tasks 4.4 and 6.4 are open for a real prepare after invalidation and the simulation regressions. The current scope intentionally excludes these runs.
+The follow-up probe in `tools/probe_library_simulation.py` uses two small sewn panels,
+one generated and one authored separately. It runs with a blank background
+session. For an installed extension set `QY_TEST_EXTENSION=1` and use the
+enabled user-default extension instead of the source import.
+
+- The engine advanced one deferred step. Publishing a changed component failed
+  until the pending data was synchronized. A running live session also rejected
+  the publication. Neither refusal consumed the plan.
+- With automatic rebuilding off, publishing after a new prepare and step
+  invalidated the session and marked both meshes pending. Stepping without
+  preparation failed. A fresh prepare rebuilt both meshes, rejected the old run
+  ID and advanced two steps with finite positions and seven valid stitch pairs.
+  The regenerated panel height changed from 200 to 170 mm.
+- Both the source and installed extension passed the lifecycle probe. The
+  project library sweep, built-in seam catalog, sewing pair suite, agent API,
+  garment, solver settings, rest shape, physical fabric, and UI undo checks
+  passed. The project change passed strict OpenSpec validation.
+
+This tests invalidation and rebinding. It does not certify arbitrary garment
+drapes, motion sequences or equipment configurations.

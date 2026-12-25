@@ -38,7 +38,7 @@ def import_addon():
     module.register()
 
 
-def main(scene_path: Path, output: Path):
+def main(scene_path: Path, output: Path, zoom_steps=0):
     output.mkdir(parents=True, exist_ok=True)
     import_addon()
     bpy.ops.wm.open_mainfile(filepath=str(scene_path), load_ui=True)
@@ -50,6 +50,12 @@ def main(scene_path: Path, output: Path):
     from qmyi.operators.select_box import NODE_OT_qmyi_select_box
     # The probe is about the batched path, whatever the session's default is.
     manager.set_batched_renderer(True)
+    from qmyi.utilities.canvas_zoom import canvas_point, magnify, screen_point
+    anchor = (region.width // 2 + 12, region.height // 2 - 8)
+    before = canvas_point(region, *anchor)
+    for _ in range(zoom_steps):  # Apply consecutive viewport events at the same cursor.
+        magnify(region, *anchor, 1)
+    assert max(abs(a-b) for a, b in zip(before, canvas_point(region, *anchor))) < 1.e-5
     scene.qmyi.edit_mode = "EDGE"
     with bpy.context.temp_override(window=window, area=area, region=region):
         bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=2)
@@ -58,7 +64,7 @@ def main(scene_path: Path, output: Path):
             raise AssertionError("draw callback did not build a batched plan")
         layer = next(layer for layer in plan.pick.layers if layer.name == "id_edge")
         x, y = layer.positions[0]
-        location = region.view2d.view_to_region(float(x), float(y), clip=False)
+        location = screen_point(region, float(x), float(y), clip=False)
         picked = manager.refresh_pick(bpy.context, location)
         if picked is None:
             raise AssertionError(f"screen pick missed logical target at {location}")
@@ -92,7 +98,7 @@ def main(scene_path: Path, output: Path):
                           if layer.name == "id_pattern_fill")
         triangle = fill_layer.indices[0]
         fill_point = fill_layer.positions[triangle].mean(axis=0)
-        fill_location = region.view2d.view_to_region(float(fill_point[0]),
+        fill_location = screen_point(region, float(fill_point[0]),
                                                       float(fill_point[1]), clip=False)
         pattern_picked = manager.refresh_pick(bpy.context, fill_location)
         # The pattern field is picked by the pattern's own uuid, so the read
@@ -119,7 +125,7 @@ def main(scene_path: Path, output: Path):
                 raise AssertionError(f"{mode} display mode left the field unpickable")
             triangle = mode_fill.indices[0]
             mode_point = mode_fill.positions[triangle].mean(axis=0)
-            mode_location = region.view2d.view_to_region(float(mode_point[0]),
+            mode_location = screen_point(region, float(mode_point[0]),
                                                          float(mode_point[1]),
                                                          clip=False)
             mode_picked = manager.refresh_pick(bpy.context, mode_location)
@@ -137,7 +143,7 @@ def main(scene_path: Path, output: Path):
                             if layer.name == "id_sewing")
         for sewing_segment in sewing_layer.indices[:100]:  # find an on-screen seam segment
             sewing_point = sewing_layer.positions[sewing_segment].mean(axis=0)
-            sewing_location = region.view2d.view_to_region(
+            sewing_location = screen_point(region,
                 float(sewing_point[0]), float(sewing_point[1]), clip=False)
             sewing_picked = manager.refresh_pick(bpy.context, sewing_location)
             if (sewing_picked is not None and manager.hover_pick is not None
@@ -158,7 +164,7 @@ def main(scene_path: Path, output: Path):
         if end_layer is None or not len(end_layer.positions):
             raise AssertionError("the half under the pointer drew no ends")
         end_point = end_layer.positions[0]
-        end_location = region.view2d.view_to_region(float(end_point[0]),
+        end_location = screen_point(region, float(end_point[0]),
                                                     float(end_point[1]),
                                                     clip=False)
         manager.refresh_pick(bpy.context, end_location)
@@ -179,7 +185,7 @@ def main(scene_path: Path, output: Path):
             add_layer = next(layer for layer in add_plan.pick.layers
                              if layer.name == "id_edge")
             add_x, add_y = add_layer.positions[0]
-            add_location = region.view2d.view_to_region(float(add_x), float(add_y),
+            add_location = screen_point(region, float(add_x), float(add_y),
                                                         clip=False)
             manager.refresh_pick(bpy.context, add_location)
             if manager.hover_pick is None or manager.hover_pick[1] != "edge":
@@ -195,12 +201,14 @@ def main(scene_path: Path, output: Path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--zoom-steps", type=int, default=0,
+                        help="Apply extra pattern magnification before testing all pick modes")
     parser.add_argument("--scene", required=True)
     parser.add_argument("--out", required=True)
     args = parser.parse_args(
         sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     try:
-        main(Path(args.scene).resolve(), Path(args.out).resolve())
+        main(Path(args.scene).resolve(), Path(args.out).resolve(), args.zoom_steps)
     finally:
         # A failed assertion must not leave the window open.
         bpy.ops.wm.quit_blender()

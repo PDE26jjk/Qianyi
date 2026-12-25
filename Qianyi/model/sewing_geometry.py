@@ -440,10 +440,9 @@ def snap_radius(context, pattern, pointer_region, pixels=None) -> float:
     if region is None or pointer_region is None:
         return 0.0
     try:
-        view = region.view2d.region_to_view(float(pointer_region[0]),
-                                            float(pointer_region[1]))
-        beside = region.view2d.region_to_view(float(pointer_region[0]) + pixels,
-                                              float(pointer_region[1]))
+        from ..utilities.canvas_zoom import canvas_point
+        view = canvas_point(region, *pointer_region)
+        beside = canvas_point(region, pointer_region[0] + pixels, pointer_region[1])
         here = np.asarray(pattern.view_to_pattern_pos(view), dtype=np.float64)
         there = np.asarray(pattern.view_to_pattern_pos(beside), dtype=np.float64)
     except Exception:

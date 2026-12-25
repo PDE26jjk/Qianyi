@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import gpu
 
 from . import strokes
+from ..utilities.canvas_zoom import projection
 from ..preferences import preview_line_style
 
 
@@ -16,7 +17,8 @@ def preview_stroke(context):
     try:
         gpu.state.blend_set('ALPHA')
         gpu.state.line_width_set(width)
-        yield color, width
+        with projection(context.region):
+            yield color, width
     finally:
         gpu.state.line_width_set(previous_width)
         gpu.state.blend_set(previous_blend)

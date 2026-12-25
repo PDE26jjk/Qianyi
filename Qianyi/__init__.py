@@ -16,7 +16,7 @@ bl_info = {
     "name": "Qianyi",
     "author": "PDE26jjk",
     "version": (0, 0, 1),
-    "blender": (4, 3, 0),
+    "blender": (5, 2, 0),
     "location": "View3D > Toolbar",
     "description": "Fabric simulation, garment design",
     "warning": "Experimental",

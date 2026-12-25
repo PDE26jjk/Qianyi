@@ -66,6 +66,12 @@ def header_append(self, context):
         # The same button the outliner and the UV editor use for their selection
         # sync: one toggle in the header, on the scene's Qianyi settings.
         row.prop(qmyi, "sync_selection", icon='UV_SYNC_SELECT', text="")
+        from ..utilities.canvas_zoom import transform
+        canvas = next((r for r in context.area.regions if r.type == 'WINDOW'), None)
+        if canvas is not None:
+            scale, x, y = transform(canvas)
+            if scale != 1. or x or y:
+                row.operator("qmyi.canvas_zoom", text=f"{scale:.2f}×", icon='LOOP_BACK').direction = 0
         # col = sub_row.column(align=True)
         # col.label(text="header_append...")
 

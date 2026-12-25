@@ -17,6 +17,7 @@ from bpy.props import BoolProperty, FloatVectorProperty
 from bpy.types import Context, Event
 from bpy.utils import register_classes_factory
 
+from ..utilities.canvas_zoom import canvas_point
 from .. import global_data
 from ..declarations import Operators
 from ..model import sewing_geometry as sewing
@@ -248,7 +249,7 @@ class NODE_OT_add_sewing_m2n(Operator2DBase, StateOperator):
             from ..gizmos.measurements import seam
             totals = [sum(abs(item["travel"]) for item in runs) for runs in held["runs"]]
             totals[held["which"] - 1] += abs(self.travel)
-            anchor = context.region.view2d.region_to_view(*self.pointer)
+            anchor = canvas_point(context.region, *self.pointer)
             seam(context, anchor, totals[0], totals[1] if held["which"] == 2 else None)
         if context.area is not None:
             context.area.tag_redraw()

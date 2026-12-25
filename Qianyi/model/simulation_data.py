@@ -101,9 +101,16 @@ class SimulationProps(PropertyGroup):
         default=False,
     )
 
+    disk_frame_cache: BoolProperty(
+        name="Disk Cache", default=False,
+        description="Use a separate cache beside this saved blend. RAM and disk are independent")
+    checkpoint_interval: IntProperty(
+        name="Checkpoint Interval", default=30, min=1, max=1000,
+        description="Save PDNewton state every N recorded frames. Shorter intervals reduce replay time")
+
     record_frame_cache: BoolProperty(
         name="record frame cache",
-        description="record frame cache",
+        description="Overwrite only recorded frames. Use Resume to preserve velocity at a cached frame",
         default=False,
     )
     play_frame_cache: BoolProperty(

@@ -1,6 +1,7 @@
 import math
 
 import mathutils
+from .canvas_zoom import canvas_point, screen_point
 
 
 def region2view_coord_3d(context, pos):
@@ -9,15 +10,10 @@ def region2view_coord_3d(context, pos):
     return x, y
 
 def region2view_coord(context, pos):
-    region = context.region.view2d
-    # ui_scale = context.preferences.system.ui_scale
-    x, y = region.region_to_view(pos[0], pos[1])
-    return x, y
+    return canvas_point(context.region, *pos[:2])
 
 def view2region_coord(context, pos):
-    region = context.region.view2d
-    x, y = region.view_to_region(pos[0], pos[1])
-    return x, y
+    return screen_point(context.region, *pos[:2], clip=True)
 
 def create_2d_matrix(scale=(1, 1), rotation=0, offset=(0, 0)):
     sx, sy = scale

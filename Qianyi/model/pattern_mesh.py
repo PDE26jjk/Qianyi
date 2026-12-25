@@ -5,6 +5,7 @@ import time
 import numpy as np
 import bpy
 
+from ._pin_indices import verified_mesh_layout
 from ..utilities.console import console_print, console
 from math import radians
 
@@ -42,9 +43,53 @@ def triangulator_choice() -> int:
         return 0
 
 
-def memmove(target_pointer, array) -> None:
-    """Copy a numpy array over data Blender owns, without going through RNA."""
-    ctypes.memmove(target_pointer, array.ctypes.data_as(ctypes.c_char_p), array.nbytes)
+def _write_face_starts(mesh, starts):
+    """Only accelerate fresh triangle offsets on a verified Blender build."""
+    faces = mesh.polygons
+    count = len(starts)
+    if (verified_mesh_layout() and not mesh.is_editmode and not mesh.is_evaluated
+            and count >= 2 and len(faces) == count and len(mesh.loops) == 3 * count
+            and starts.dtype == np.int32 and starts.flags.c_contiguous and starts.ndim == 1):
+        first = faces[0].as_pointer()
+        if (first and first % 4 == 0 and faces[1].as_pointer() == first + 4
+                and faces[-1].as_pointer() == first + 4 * (count - 1)):
+            # loops.add precedes polygons.add, so Blender owns and initializes
+            # the final sentinel. Copy only the count exposed offsets.
+            ctypes.memmove(first, starts.ctypes.data, starts.nbytes)
+            return
+    faces.foreach_set("loop_start", starts)
+
+
+def _write_triangles(mesh, points, triangles):
+    """Use RNA bulk attributes when exposed, with the Mesh.from_pydata path as fallback."""
+    count = len(triangles)
+    coordinates = np.zeros((len(points), 3), dtype=np.float32)
+    coordinates[:, :2] = points
+    # RNA accepts the C int buffer format ("i"). On Windows an equal-width
+    # NumPy int32 can advertise "l", forcing per-corner Python conversion.
+    corners = np.ascontiguousarray(triangles, dtype=np.intc).reshape(-1).view(np.intc)
+    mesh.vertices.add(len(points))
+    mesh.loops.add(len(corners))
+    mesh.polygons.add(count)
+    position = mesh.attributes.get("position")
+    if (position is not None and position.domain == "POINT"
+            and position.data_type == "FLOAT_VECTOR" and len(position.data) == len(points)):
+        position.data.foreach_set("vector", coordinates.ravel())
+    else:
+        mesh.vertices.foreach_set("co", coordinates.ravel())
+    _write_face_starts(mesh, np.arange(0, count * 3, 3, dtype=np.intc))
+    # The optional corner attribute avoids one RNA setter per loop. Never assume
+    # it exists or write through a pointer to Blender's underlying storage.
+    attribute = mesh.attributes.get(".corner_vert")
+    if (attribute is not None and attribute.domain == "CORNER" and
+            attribute.data_type == "INT" and len(attribute.data) == len(corners)):
+        try:
+            attribute.data.foreach_set("value", corners)
+            return corners
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+    mesh.polygons.foreach_set("vertices", corners)
+    return corners
 
 
 # The UV layer every pattern mesh carries. The name is Blender's own default, so
@@ -387,86 +432,11 @@ def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
     if mesh_obj.name not in bpy.context.collection.objects:
         bpy.context.collection.objects.link(mesh_obj)
 
-    has_basis = False
     if mesh.shape_keys:
         mesh_obj.shape_key_clear()
-
     num_vertices = len(all_points)
-    zeros = np.zeros((num_vertices, 1), dtype=np.float32)
-    # 拼接成 [x, y, 0] 格式
-    vertices_3d = np.hstack((all_points, zeros))
-
-    # 2. 准备面数据 (过滤逻辑优化)
-
-    # p_a = all_points[triangles[:, 0]]
-    # p_b = all_points[triangles[:, 1]]
-    # p_c = all_points[triangles[:, 2]]
-    #
-    # # 计算叉积绝对值
-    # cross_product = np.abs((p_b[:, 0] - p_a[:, 0]) * (p_c[:, 1] - p_a[:, 1]) -
-    #                        (p_b[:, 1] - p_a[:, 1]) * (p_c[:, 0] - p_a[:, 0]))
-
-    # 过滤
-    # mask = cross_product > 1e-8
-    # final_triangles = triangles[mask]
-    num_polygons = len(triangles)
-
-    # 3. 批量创建几何体 (foreach_set)
-    # 添加空顶点和空多边形/循环
-    mesh.vertices.add(num_vertices)
-    mesh.polygons.add(num_polygons)
-    mesh.loops.add(num_polygons * 3)  # 三角形，所以循环数是面数 * 3
-
-    # Positions and the polygon offsets go in with a memmove when the storage is
-    # the layout this expects: the RNA writers cost about 2 ms and 5 ms at 45k
-    # triangles where the copy costs a fraction of a millisecond, and the result
-    # is the same data either way (checked field by field). It stays a full
-    # write - every vertex, every corner - so a changed point order is written.
-    vertex_stride = 0
-    fast_write = False
-    if num_vertices and num_polygons:
-        vertex_stride = ((mesh.vertices[1].as_pointer()
-                          - mesh.vertices[0].as_pointer()) // 4)
-        polygon_stride = mesh.polygons[1].as_pointer() - mesh.polygons[0].as_pointer()
-        fast_write = vertex_stride == 3 and polygon_stride == 4
-    if fast_write:
-        packed_vertices = np.zeros((num_vertices, vertex_stride), dtype=np.float32)
-        packed_vertices[:, :3] = vertices_3d
-        memmove(mesh.vertices[0].as_pointer(), packed_vertices)
-    else:
-        mesh.vertices.foreach_set("co", vertices_3d.ravel())
-    # 填充拓扑结构
-    # loop_start: 0, 3, 6, 9...
-    loop_starts = np.arange(0, num_polygons * 3, 3, dtype=np.int32)
-    # loop_total: 3, 3, 3, 3...
-    loop_totals = np.full(num_polygons, 3, dtype=np.int32)
-    # vertex_indices: 直接展平三角形数组
-    loop_indices = triangles.ravel().astype(np.int32)
-
-    # A mesh of triangles has loop_start = 3i and loop_total = 3 whatever the
-    # point order is, so the arrays that are already there keep them.
-    if fast_write:
-        # The mesh keeps one array of loop offsets, `count + 1` of them, and
-        # reads loop_start and loop_total out of it: for triangles that array is
-        # 0, 3, 6, ... 3 * count. Checked on Blender 5.2.2, and the stride check
-        # above is what keeps the copy to the layout it was written for.
-        memmove(mesh.polygons[0].as_pointer(),
-                np.arange(0, num_polygons * 3 + 1, 3, dtype=np.int32))
-    else:
-        mesh.polygons.foreach_set("loop_start", loop_starts)
-        mesh.polygons.foreach_set("loop_total", loop_totals)
     stamp = time.time()
-    # mesh.loops.foreach_set("vertex_index", loop_indices) # Very slow!!
-    # TODO Not safe!
-    first_loop = mesh.loops[0]
-    loop_ptr = first_loop.as_pointer()
-    int_array = (ctypes.c_int * len(loop_indices))
-    dest = int_array.from_address(loop_ptr)
-    ctypes.memmove(dest, loop_indices.ctypes.data_as(ctypes.c_char_p),
-                   len(loop_indices) * ctypes.sizeof(ctypes.c_int))
-    # console_print("mesh8: ", time.time() - start_time)
-    # start_time = time.time()
-
+    loop_indices = _write_triangles(mesh, all_points, triangles)
     stamp = _mark("write vertices + polygons + corners", stamp)
     # Kept for the next rebuild's attribute mapping (see above).
     pattern.mesh_triangles = triangles

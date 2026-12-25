@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from .node_tree import get_active_node_tree
+from .canvas_zoom import screen_point
 
 # How close the pointer has to be to a vertex, in pixels on screen, for a click
 # to land on it. Blender's own tools use the same kind of threshold, and
@@ -26,8 +27,7 @@ def vertex_near_cursor(context, pattern, cursor):
     best = None
     for index, vertex in enumerate(pattern.vertices):  # loop: one vertex per check
         view = pattern.pattern_to_view_pos(vertex.co)
-        pixel = region.view2d.view_to_region(float(view[0]), float(view[1]),
-                                             clip=False)
+        pixel = screen_point(region, float(view[0]), float(view[1]))
         distance = float(np.hypot(pixel[0] - pointer[0], pixel[1] - pointer[1]))
         if best is None or distance < best[1]:
             best = (index, distance)

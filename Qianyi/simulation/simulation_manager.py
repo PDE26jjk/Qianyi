@@ -17,6 +17,7 @@ from ..model.pattern import Pattern, find_invalid_patterns
 from ..utilities.console import console_print, console
 from ..utilities.report import report_error
 from .task_manager import task_mgr
+from .animation_tracks import AnimationTracks, CACHE_ERRORS, binding
 
 
 def animation_frame_timing(scene, solver_limit=None):
@@ -236,7 +237,7 @@ def build_scene_payload(*, ensure_shape_keys, solver=None, parameters=None, insp
     return entries, sewings
 
 
-class SimulationManager:
+class SimulationManager(AnimationTracks):
     _instance = None
     simulation_task_name = "simulation_task"
 
@@ -263,9 +264,7 @@ class SimulationManager:
         self.simulated_objects = []  # 所有参与模拟的对象
         self.sewings = []
         self.world_matrixs = []
-        self.animation_cache = {}
-        self._cache_meshes = {}
-        self._new_recording = True
+        self.init_tracks()
         self._initialized = True
         self.need_clear_velocity = False
         self.simulator = None
@@ -704,17 +703,25 @@ class SimulationManager:
         bpy.app.timers.register(cancel, first_interval=0.0)
 
     def _frame_changed_post_animation(self, scene, depsgraph):
+        if not self.running or scene.session_uid != self._animation_scene:
+            return
         if not scene.qmyi.simulation.simulation_with_animation:
             self.stop_simulation_with_animation()
             return
-        if not self.running:
-            return
         try:
+            if scene.frame_current == self._animation_frame and not scene.frame_subframe:
+                return
+            if scene.frame_current != self._animation_frame + 1 or scene.frame_subframe:
+                # No solve has run for the requested time. Seal the last accepted state.
+                self._seal_recording()
+                raise ValueError("Timeline jumped. Resume from a cached frame or start a new segment")
             if not self._sample_live_wind(scene, animated=True, depsgraph=depsgraph):
                 self._pause_failed_playback(scene)
                 return
             self._advance_animation_frame(scene, depsgraph)
-        except (RuntimeError, ValueError, IndexError, ReferenceError, TypeError) as error:
+            self._animation_frame = scene.frame_current
+        except CACHE_ERRORS as error:
+            self.cache_notice = str(error)
             self.contact_error = f"Frame {scene.frame_current}: {error}"
             self._pause_failed_playback(scene)
             if self.live_settings and self.live_settings.values.get("planar_dat"):
@@ -735,7 +742,7 @@ class SimulationManager:
             report_error(self.contact_error)
             return
 
-    def _advance_animation_frame(self, scene, depsgraph):
+    def _advance_animation_frame(self, scene, depsgraph, *, replay=False):
         update_times, update_time_step = animation_frame_timing(scene, self._step_h())
         vertices_data = self.recode_collision_vertices(depsgraph)
         start_time = time.time()
@@ -758,8 +765,11 @@ class SimulationManager:
 
         sim_data_flat = self.simulator.get_simulation_data().reshape(-1)
         self.apply_simulation_data(sim_data_flat)
-        if scene.qmyi.simulation.record_frame_cache:
-            self._record_animation_frame(scene.frame_current, sim_data_flat)
+        if not replay:
+            if scene.qmyi.simulation.record_frame_cache:
+                self._record_animation_frame(scene, sim_data_flat)
+            else:
+                self._recording = None
 
         console.debug("frame:", scene.frame_current, "simulation: ", (time.time() - start_time) * 1000)
 
@@ -771,29 +781,34 @@ class SimulationManager:
         if invalid:
             self.refuse_invalid_start(invalid)
             return False
+        scene = bpy.context.scene
+        self._recording = None
+        self.cache_notice = ""
         try:
-            self._bind_live()
-            self.pending_frame_vertices = self.recode_collision_vertices(bpy.context.evaluated_depsgraph_get())
-        except (RuntimeError, ValueError, IndexError, ReferenceError, TypeError) as error:
-            scene = bpy.context.scene
-            self.contact_error = f"Frame {scene.frame_current}: {error}"
+            if scene.frame_subframe:
+                raise ValueError("Start recording on a whole frame")
+            if self._resume_requested:
+                self._restore_recording(scene)
+            else:
+                self._bind_live()
+                self.pending_frame_vertices = self.recode_collision_vertices(bpy.context.evaluated_depsgraph_get())
+                self.run_count = 0
+                if scene.qmyi.simulation.record_frame_cache:
+                    self._record_animation_frame(scene)
+        except CACHE_ERRORS as error:
+            self.contact_error = self.cache_notice = f"Frame {scene.frame_current}: {error}"
             self._pause_failed_playback(scene)
             self.stop_simulation_with_animation()
             raise ValueError(self.contact_error) from error
 
-        # A run without recording leaves the previous take available. The
-        # first recorded sample replaces it, including any stale tail frames.
-        self._new_recording = True
-        scene = bpy.context.scene
-        if scene.qmyi.simulation.record_frame_cache:
-            self._record_animation_frame(scene.frame_current)
         self.running = True
-        self.run_count = 0
+        self._animation_scene = scene.session_uid
+        self._animation_frame = scene.frame_current
         if self._frame_changed_post_animation not in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.append(self._frame_changed_post_animation)
         return True
 
-    def _bind_live(self, prepared=None):
+    def _bind_live(self, prepared=None, *, restart=None):
         """Validate before retiring the old binding. Fail before enabling any callbacks."""
         from ..model.solver_settings import resolve
         from ..qyapi import sim
@@ -817,8 +832,21 @@ class SimulationManager:
         try:
             self.setup_data(block)
             self.simulator = block.submit(sample) if block is not None else Qianyi_DP.simulator
+            if restart is not None:
+                layout, key, pose = restart
+                self.live_settings = block
+                if not block or block.solver != "PDNewton" or binding(self, bpy.context.scene) != key:
+                    raise ValueError("Solver, cloth, seams or frame timing changed since recording")
+                if not hasattr(self.simulator, "restore_animation_checkpoint"):
+                    raise ValueError("Update Qianyi_DP for checkpoint resume")
+                self._cache_targets(layout, pose)
+                for item in self.simulated_objects:  # Bind each cloth at its cached pose.
+                    if item["object_type"] == 0:
+                        first = item["vertices_offset"] * 3
+                        item["vertices_sim"] = pose[first:first + item["vertices"].size].copy()
             self.simulator.input_data({"mesh_list": self.simulated_objects, "sewings": self.sewings})
-            self.validate_contact_start(block)
+            if restart is None:
+                self.validate_contact_start(block)
         except Exception as exc:
             sim._discard_payload(keep_colors=True)
             self.contact_error = str(exc)
@@ -830,6 +858,10 @@ class SimulationManager:
         self.wind_scene_id = bpy.context.scene.session_uid
 
     def stop_simulation_with_animation(self):
+        self._seal_recording()
+        self._recording = None
+        self._animation_frame = None
+        self._animation_scene = None
         self.running = False
         self.live_settings = None
         self.live_id = None
@@ -837,145 +869,35 @@ class SimulationManager:
         if self._frame_changed_post_animation in bpy.app.handlers.frame_change_post:
             bpy.app.handlers.frame_change_post.remove(self._frame_changed_post_animation)
 
-    def clear_animation_cache(self):
-        self.animation_cache.clear()
-        self._cache_meshes.clear()
-        self._new_recording = True
-
-    @staticmethod
-    def _mesh_key(obj):
-        props = obj.qmyi_simulation_props
-        return (obj.data.session_uid, props.pattern_uuid, props.pattern.mesh_signature,
-                len(obj.data.vertices))
-
-    def _record_animation_frame(self, frame, vertices=None):
-        """Cache local QYSim positions, including the pose before any update."""
-        if self._new_recording:
-            self.clear_animation_cache()
-            self._new_recording = False
-        sample = {}
-        for item in self.simulated_objects:
-            if item['object_type'] > 0:
-                break
-            obj = item['obj']
-            uid = obj.session_uid
-            if uid not in self._cache_meshes:
-                self._cache_meshes[uid] = (obj.name, self._mesh_key(obj))
-            name, _ = self._cache_meshes[uid]
-            start = item['vertices_offset'] * 3
-            size = len(item['vertices'])
-            sample[name] = (item['vertices_sim'] if vertices is None
-                            else vertices[start:start + size]).copy()
-        self.animation_cache[frame] = sample
-
-    def _cache_targets(self):
-        """Validate the whole take before writing to any member of a seam."""
-        objects = {o.session_uid: o for o in bpy.data.objects if o.type == 'MESH'}
-        targets = {}
-        for uid, (name, key) in self._cache_meshes.items():
-            obj = objects.get(uid)
-            if obj is None or not obj.qmyi_simulation_props.is_pattern_mesh:
-                return None
-            try:
-                if self._mesh_key(obj) != key:
-                    return None
-            except ValueError:
-                return None
-            targets[name] = obj
-        return targets
-
-    def _frame_changed_pre_play_cache(self, scene, depsgraph):
-        sample = self.animation_cache.get(scene.frame_current)
-        if sample is None:
-            return
-        targets = self._cache_targets()
-        if targets is None or targets.keys() != sample.keys():
-            scene.qmyi.simulation.play_frame_cache = False
-            console.warning("Cached cloth meshes have changed. Record the animation again.")
-            return
-        for name, obj in targets.items():
-            obj.qmyi_simulation_props.set_simulation_vertices(sample[name].reshape(-1, 3))
-            obj.data.update()
-
-    def start_play_cache(self):
-        if self._frame_changed_pre_play_cache not in bpy.app.handlers.frame_change_pre:
-            bpy.app.handlers.frame_change_pre.append(self._frame_changed_pre_play_cache)
-
-    def stop_play_cache(self):
-        if self._frame_changed_pre_play_cache in bpy.app.handlers.frame_change_pre:
-            bpy.app.handlers.frame_change_pre.remove(self._frame_changed_pre_play_cache)
-
     def save_cache_to_pc2(self):
-        if len(self.animation_cache) == 0:
-            console.warning("缓存中没有数据，无法导出PC2。")
-            return
-
-        sorted_frames = sorted(self.animation_cache.keys())
-        start_frame = sorted_frames[0]
-        end_frame = sorted_frames[-1]
-        num_frames = end_frame - start_frame + 1
-
-        self.setup_data()
-        for obj_data in self.simulated_objects:
-            if obj_data['object_type'] > 0:
-                continue
-
-            obj = obj_data['obj']
-            # 检查该对象是否在缓存中有数据
-            if obj.name not in self.animation_cache[start_frame]:
-                continue
-
-            num_vertices = len(obj.data.vertices)
-            filepath = os.path.join(tempfile.gettempdir(), f"{obj.name}_sim_cache.pc2")
-
-            try:
-                with open(filepath, 'wb') as f:
-                    # 写入 PC2 文件头
-                    f.write(b'POINTCACHE2\0')  # 12 bytes 标识
-                    f.write(struct.pack('<i', 24))  # 4 bytes 文件版本
-                    f.write(struct.pack('<i', start_frame))  # 4 bytes 起始帧
-                    f.write(struct.pack('<i', num_frames))  # 4 bytes 总帧数
-                    f.write(struct.pack('<i', num_vertices))  # 4 bytes 顶点数
-
-                    # 逐帧写入顶点数据
-                    for frame in range(start_frame, end_frame + 1):
-                        if frame in self.animation_cache and obj.name in self.animation_cache[frame]:
-                            # 有缓存数据的帧，直接写入
-                            verts = self.animation_cache[frame][obj.name]
-                            f.write(verts.tobytes())
-                        else:
-                            # 如果中间有缺失帧（不正常情况），用空数据补齐以防文件错位
-                            f.write(b'\x00' * (num_vertices * 3 * 4))
-            except Exception as e:
-                console.error(f"写入PC2文件失败: {e}")
-                continue
-
-            # 清理可能存在的旧修改器
-            mod_name = "QY_MeshCache"
-            if mod_name in obj.modifiers:
-                obj.modifiers.remove(obj.modifiers[mod_name])
-
-            # 添加并配置 Mesh Cache 修改器
-            mod = obj.modifiers.new(name=mod_name, type='MESH_CACHE')
+        if self.running:
+            raise ValueError("Stop simulation before exporting")
+        store = self.track(bpy.context.scene)
+        if len(store.bands) != 1 or store.bands[0][2]:
+            raise ValueError("PC2 export requires one continuous valid range")
+        start_frame, end_frame, _ = store.bands[0]
+        layout, _, _, pose, _ = store.read(start_frame)
+        objects = self._cache_targets(layout, pose)
+        offset = 0
+        for obj in objects:  # Each Blender modifier has a separate point cache.
+            count = len(obj.data.vertices)
+            with tempfile.NamedTemporaryFile(suffix=".pc2", delete=False) as output:
+                filepath = output.name
+                output.write(struct.pack("<12siiffi", b"POINTCACHE2", 1, count,
+                                         float(start_frame), 1., end_frame-start_frame+1))
+                for frame in range(start_frame, end_frame+1):  # Stream a single pose per read.
+                    current, _, _, values, _ = store.read(frame)
+                    if current != layout:
+                        raise ValueError("Incompatible cache layouts")
+                    output.write(values[offset:offset+3*count].tobytes())
+            offset += 3*count
+            mod = obj.modifiers.get("QY_MeshCache") or obj.modifiers.new("QY_MeshCache", "MESH_CACHE")
             mod.cache_format = 'PC2'
             mod.filepath = filepath
             mod.frame_start = start_frame
-            mod.frame_end = end_frame
-
-            # 根据你的物理引擎坐标系可能需要调整这里
             mod.forward_axis = 'POS_Y'
             mod.up_axis = 'POS_Z'
-            mod.flip_axis = 'NO_AXIS'
-
-            # 关闭 QYSim，让修改器接管
-            if obj.data.shape_keys and 'QYSim' in obj.data.shape_keys.key_blocks:
-                obj.data.shape_keys.key_blocks['QYSim'].value = 0.0
-
-            console.info(f"对象 {obj.name} 的缓存已保存至 Mesh Cache 修改器")
-
-        # 导出完成后，自动切换到修改器回放模式
-        # self.stop_simulation_with_animation()
-        # self.stop_play_cache()  # 确保不冲突，因为修改器自己会驱动动画
+            obj.data.shape_keys.key_blocks['QYSim'].value = 0.
 
 
 simulation_manager = SimulationManager()

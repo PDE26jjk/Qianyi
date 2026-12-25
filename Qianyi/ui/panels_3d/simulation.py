@@ -41,8 +41,8 @@ class QY_PT_simulation(VIEW_3D_PT_qmyi_base):
         row.prop(scene_props, "animation_use_solver_step")
         layout.label(text=f"{updates} updates/frame at {dt * 1000:.3f} ms")
         layout.prop(scene_props, "simulation_with_animation", toggle=True)
-        layout.prop(scene_props, "record_frame_cache")
-        layout.prop(scene_props, "play_frame_cache", toggle=True)
+        from .frame_cache import draw_controls
+        draw_controls(layout, context)
 
 from ...simulation.simulation_manager import simulation_manager
 class SimulationNextNframesOperator(bpy.types.Operator):

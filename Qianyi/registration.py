@@ -33,7 +33,7 @@ def release_simulation_before_load(_filepath):
     global_data.renderer_cache.clear()
     # Unlike an undo in the same document, a file change can give the
     # same object names to entirely different garments.
-    simulation_manager.clear_animation_cache()
+    simulation_manager.release_tracks()
     simulation_manager.frame_times.clear()
 
 
@@ -108,6 +108,12 @@ def refresh_identities_on_load(_dummy=None):
                         side.pattern.mesh_error = seam.stitch_error
 
 
+def _restore_open_projects():
+    # Re-enabling the extension does not emit load_post for the current file.
+    if any(t.bl_idname == "QianyiNodeTree" for t in bpy.data.node_groups):
+        refresh_identities_on_load()
+
+
 def register_full():
     if bpy.app.background:
         # A background session has no viewport, and Blender refuses to create
@@ -122,9 +128,18 @@ def register_full():
         bpy.app.handlers.load_pre.append(release_simulation_before_load)
     if refresh_identities_on_load not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(refresh_identities_on_load)
+    if hasattr(bpy.data, "node_groups"):
+        _restore_open_projects()
+    elif not bpy.app.timers.is_registered(_restore_open_projects):
+        # Blender restricts data access while enabling an add-on from Preferences.
+        bpy.app.timers.register(_restore_open_projects)
 
 
 def unregister_full():
+    from .simulation.simulation_manager import simulation_manager
+    simulation_manager.release_tracks()
+    if bpy.app.timers.is_registered(_restore_open_projects):
+        bpy.app.timers.unregister(_restore_open_projects)
     # GPU batches kept for an undo can only be released while Blender is still
     # tearing down its registered add-on state.
     global_data.renderer_cache.clear()

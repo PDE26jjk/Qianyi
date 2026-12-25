@@ -23,7 +23,7 @@
 - [x] 4.1 Stage all linked generators with their own values and detect schema conflicts. Verify new defaults, incompatible changes, stale previews and a failing second instance with no live mutation.
 - [x] 4.2 Publish validated outputs in a single undoable operation. Inject a late failure and compare prior mesh, fold, sewing, assignment and revision snapshots for the entire affected group.
 - [x] 4.3 Verify one undo and redo restore both linked instances without executing source or writing to disk. Check a different project, a detached skirt and unrelated generators stay unchanged.
-- [ ] 4.4 Respect deferred meshes, pending simulation writes and active runs. Verify linked neighbours are marked stale, old simulation state cannot be reused, and a fresh prepare succeeds.
+- [x] 4.4 Respect deferred meshes, pending simulation writes and active runs. Verify linked neighbours are marked stale, old simulation state cannot be reused, and a fresh prepare succeeds.
 
 ## 5. Expose the workflow
 
@@ -37,4 +37,4 @@
 - [x] 6.1 Author the adjustable skirt as a project component. Verify flat dimensions, crease counts, direction, pitch, resolution errors and independent waist, drop and depth edits.
 - [x] 6.2 Create two different sizes, update the shared construction, then tune one instance. Compare both parameter maps and stable identities before and after save, reopen, undo and redo.
 - [x] 6.3 Simulate the 16, 24 and 32 pleat skirts for at least one second each. Retain configuration, geometry checks, signed fold metrics, gap percentiles, maximum gaps, intersections and final views, and evaluate every gate in the skirt specification.
-- [ ] 6.4 Run the existing generator, sewing and simulation regressions. Record update latency and peak memory for one and multiple instances and confirm the OpenSpec change passes strict validation.
+- [x] 6.4 Run the existing generator, sewing and simulation regressions. Record update latency and peak memory for one and multiple instances and confirm the OpenSpec change passes strict validation.

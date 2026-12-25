@@ -9,6 +9,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 
 from .. import global_data
+from ..utilities.canvas_zoom import canvas_point, screen_point
 from ..model.geometry import Edge2D, Vertex2D
 from ..model.model_data import owner_pattern
 from ..model.sewing import SewingOneSide
@@ -166,7 +167,7 @@ def _labels(context, tree, manager, digits):
             distinct = hover != edge or manager.picked_pattern() != tree.selected_sewing_pattern1
             other = hover.length if isinstance(hover, Edge2D) and distinct else None
             text = seam_text(edge.length, other, digits) if other is not None else mm(edge.length, digits)
-            return [(context.region.view2d.region_to_view(*manager.mouse_location), (0, 1), text)]
+            return [(canvas_point(context.region, *manager.mouse_location), (0, 1), text)]
     if not (tree.selected_edges or tree.selected_vertices or tree.selected_sewings or tree.selected_patterns):
         return ()
     # Reuse numeric anchors while panning. The render snapshot tracks transforms and topology.
@@ -201,8 +202,7 @@ def draw(context):
     size = round(getattr(prefs, 'measurement_font_size', 12) * scale)
     blf.size(0, size)
     occupied, placed, corners = [], [], []
-    view = region.view2d
-    units_per_pixel = abs(view.region_to_view(1, 0)[0] - view.region_to_view(0, 0)[0])
+    units_per_pixel = abs(canvas_point(region, 1, 0)[0] - canvas_point(region, 0, 0)[0])
     multiple = len(labels) > 1 and any(item and item[0] is None for item in labels)
     if manager.mouse_location is not None:
         x, y = manager.mouse_location
@@ -211,8 +211,8 @@ def draw(context):
         if not item:
             continue
         point, normal, text = item[:3]
-        pos = (region.width/2, region.height-2*size) if point is None else region.view2d.view_to_region(
-            *point, clip=False)
+        pos = (region.width/2, region.height-2*size) if point is None else screen_point(
+            region, *point, clip=False)
         w, _ = blf.dimensions(0, text)
         # Preserve the total instead of letting short edges cover a zoomed-out pattern.
         if multiple and len(item) == 4 and item[3] < (w + 8) * units_per_pixel:

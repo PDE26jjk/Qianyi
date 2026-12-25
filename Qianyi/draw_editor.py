@@ -3,6 +3,7 @@ from bpy.types import Context, Operator
 from bpy.utils import register_class, unregister_class
 
 from . import global_data
+from .utilities import canvas_zoom
 from .declarations import Panels
 
 draw_handle = None
@@ -15,7 +16,8 @@ def node_draw_callback():
     context = bpy.context
     tree = getattr(context.space_data, "node_tree", None)
     if tree is not None and tree.bl_idname == Panels.QianyiNodeTree:
-        manager.draw(context)
+        with canvas_zoom.projection(context.region):
+            manager.draw(context)
 
 
 def ensure_draw_handler():
@@ -44,6 +46,7 @@ def end():
 
 
 def register():
+    canvas_zoom.register()
     register_class(DrawNodeEditorOperator)
     # A restored node editor may paint only once before the first pointer
     # event. Install the callback before that draw. GPU work stays in draw().
@@ -51,5 +54,6 @@ def register():
 
 
 def unregister():
+    canvas_zoom.unregister()
     end()
     unregister_class(DrawNodeEditorOperator)

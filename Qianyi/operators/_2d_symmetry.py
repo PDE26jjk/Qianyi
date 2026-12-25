@@ -4,6 +4,7 @@ import numpy as np
 from bpy.props import BoolProperty, EnumProperty
 from bpy.utils import register_classes_factory
 
+from ..utilities.canvas_zoom import canvas_point
 from .. import global_data
 from ..model import symmetry as sym
 from ..model import symmetry_edits
@@ -156,7 +157,7 @@ class NODE_OT_pattern_symmetry(Operator2DBase):
         x, y = event.mouse_x-r.x, event.mouse_y-r.y
         if not (0 <= x < r.width and 0 <= y < r.height):
             return False
-        view = r.view2d.region_to_view(x, y)
+        view = canvas_point(r, x, y)
         side = sym.cursor_side(self.pattern, self.base.axis, view, self.base.bake)
         if side == self.side:
             return self.plan is not None

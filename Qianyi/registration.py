@@ -122,6 +122,8 @@ def register_full():
         # so a script can load a scene and capture it headless.
         global_data.renderers_enabled = False
     _register_modules()
+    from .model import _pin_validation
+    _pin_validation.initialize()
     from .project_library import save_handlers
     save_handlers(True)
     if release_simulation_before_load not in bpy.app.handlers.load_pre:

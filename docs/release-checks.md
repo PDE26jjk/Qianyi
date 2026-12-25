@@ -13,13 +13,42 @@ The maintainer's own instruments - the renderer switch, the status-bar frame
 time and the console level - are described in
 [environment-switches.md](environment-switches.md).
 
+## Alpha 3 compatibility and examples
+
+The Windows x64 test archive pairs the **0.1.0-alpha.3** add-on with the
+unchanged **0.1.0a2** engine for Blender's CPython 3.13. The runtime check
+covered Blender 5.2.2 LTS. Source review alone does not qualify another
+Blender binary.
+
+1. Install the inner extension ZIP using a clean profile. Check the engine
+   path and version, close Blender and reopen without a development launcher.
+   The supplied examples use PDNewton and gDel2D. They need no NeDO weights.
+2. Inspect **Preferences → Add-ons → Qianyi**. A fresh install runs one
+   isolated background Blender worker against a generated empty library and
+   a test mesh. Only a compatible SDNA layout and matching sparse memberships
+   enable accelerated reads. A changed build, damaged receipt or failed probe
+   uses the standard reader. Use **Verify Vertex Group Acceleration** to retry.
+   Restarting with a matching result must leave the receipt unchanged.
+3. Check `01_Cuff` by pulling the lower edge. Check pressure on `02_Drift`
+   and the pinned canopy in `03_Rainbell`. Record the first seven frames
+   of `04_Rainbell_Motion` and check playback and resume separately. Inspect
+   the jacket seams on `05_Polar`. Run simulations on disposable copies.
+4. For `06_Skirt24`, review and trust only the supplied Components directory.
+   Set 16, 32 and 24 pleats in turn. Inspect the waistband seam and both
+   side closures before applying **Initial 3D layout**. The sample has no
+   waist support. Placement alone does not imply a fitted simulation.
+5. On a new Blender build, compare a fixed workload against the previous
+   package and against the RNA reader. Report median, P95, mesh sizes,
+   triangulation fallbacks and the pin-read phase. Investigate a complete
+   rebuild regression above 10% before accepting an optimization change.
+
 ## 1. Plain Python (no Blender, no engine)
 
 The package imports without `bpy`, so these run in any interpreter that
 has numpy:
 
 ```sh
-python -m unittest tools.test_render_core
+python -m unittest tools.test_render_core tools.test_animation_cache
 PYTHONPATH=. python tools/probe_frontend_contract.py
 python Qianyi/patternlib/tests/run_tests.py
 ```
@@ -41,6 +70,26 @@ blender.exe -b --factory-startup --python tools/probe_plan_timing.py -- --scene 
 | --- | --- |
 | `tools/probe_plan_layers.py` | The layers the builder asks for in each mode, before any pixel is drawn. |
 | `tools/probe_plan_timing.py` | Snapshot extraction, plan construction and batch creation per mode. |
+
+### Mesh, pin and cache checks
+
+Run from the source root with the corresponding engine on Blender's Python
+path. Use a disposable Blender profile for the verification tests. Background
+mode removes the viewport requirement. Meshing and simulation still need CUDA.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/probe_pin_validation.py
+blender -b --factory-startup --python-exit-code 1 -P tools/probe_pin_groups.py
+blender -b --factory-startup --python-exit-code 1 -P tools/probe_pattern_uv.py
+blender -b --factory-startup --python-exit-code 1 -P tools/probe_animation_cache.py
+blender -b --factory-startup --python-exit-code 1 -P tools/check_sewing_pairs.py
+```
+
+Append `-- --bench-rebuild` to the pin group probe for an interleaved
+1 mm comparison with empty, sparse and dense groups. The benchmark requires
+a verified fast path. Compare weights exactly after painting and removing
+groups. Check [animation cache continuity](animation-cache.md#reproduction)
+and [measurement and picking behavior](2d-strokes-and-measurements.md) separately.
 
 ## 3. A visible window (real GPU)
 

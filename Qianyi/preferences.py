@@ -27,6 +27,18 @@ def _redraw_viewports(self, context):
                 area.tag_redraw()
 
 
+class QY_OT_VerifyVertexGroups(bpy.types.Operator):
+    bl_idname = "qmyi.verify_vertex_groups"
+    bl_label = "Verify Vertex Group Acceleration"
+    bl_description = "Test sparse vertex group reads on an isolated mesh and save the result locally"
+
+    def execute(self, context):
+        from .model import _pin_validation
+        ok = _pin_validation.initialize(manual=True)
+        self.report({'INFO'} if ok else {'WARNING'}, _pin_validation.status_label())
+        return {'FINISHED'}
+
+
 class QianyiPreferences(bpy.types.AddonPreferences):
     bl_idname = PACKAGE_NAME
 
@@ -78,6 +90,10 @@ class QianyiPreferences(bpy.types.AddonPreferences):
         row.prop(self, "preview_line_width")
         if bpy.app.build_options.xr_openxr:
             layout.prop(self, "show_vr_panel")
+        from .model import _pin_validation
+        box = layout.box()
+        box.label(text=_pin_validation.status_label(), icon="INFO")
+        box.operator(QY_OT_VerifyVertexGroups.bl_idname, icon="FILE_REFRESH")
         layout.label(text="Pattern components")
         layout.prop(self, "components_path")
         layout.label(text=f"Several folders: separate them with '{os.pathsep}'")
@@ -97,4 +113,4 @@ def component_paths() -> list[str]:
     return [piece.strip() for piece in raw.split(os.pathsep) if piece.strip()]
 
 
-register, unregister = register_classes_factory((QianyiPreferences,))
+register, unregister = register_classes_factory((QY_OT_VerifyVertexGroups, QianyiPreferences))

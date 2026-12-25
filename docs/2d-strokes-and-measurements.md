@@ -5,6 +5,15 @@ font size, decimal precision and stroke smoothing are in Qianyi preferences.
 These are user settings. They do not change a garment's units, geometry,
 sewing directions, mesh or simulation.
 
+## Zoom and picking
+
+In the Qianyi pattern editor, keep scrolling the mouse wheel near the
+native view limits to enter additional zoom. The extra factor ranges from
+0.2 to 16. Click the factor in the header to reset it. The transform is
+local to the viewport. Lengths remain in pattern units, while picking
+and snapping use screen-space distances. The extra range applies to wheel
+input. A trackpad gesture can still reach the native limit.
+
 ## Reading dimensions
 
 - Select an edge for its sampled arc length, two vertices for their straight

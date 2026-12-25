@@ -30,6 +30,14 @@ PACKAGE_NAME = __package__
 # Tuple of tuples:
 # ((msgctxt, msgid), (sources, gen_comments), (lang, translation, (is_fuzzy, comments)), ...)
 translations_tuple = (
+    (("Operator", "Verify Vertex Group Acceleration"), (("Qianyi/preferences.py",), ()), ("zh_HANS", "验证顶点组读取加速", (False, ()))),
+    (("*", "Test sparse vertex group reads on an isolated mesh and save the result locally"), (("Qianyi/preferences.py",), ()), ("zh_HANS", "在独立网格上验证稀疏顶点组读取，并在本机保存结果", (False, ()))),
+    (("*", "Vertex group acceleration pending"), (("Qianyi/preferences.py",), ()), ("zh_HANS", "顶点组读取加速待验证", (False, ()))),
+    (("*", "Vertex group acceleration verified"), (("Qianyi/preferences.py",), ()), ("zh_HANS", "顶点组读取加速已验证", (False, ()))),
+    (("*", "Blender changed. Verify again to enable acceleration"), (("Qianyi/preferences.py",), ()), ("zh_HANS", "验证记录不匹配，请重新验证以启用加速", (False, ()))),
+    (("*", "Verification failed. Using standard vertex group reads"), (("Qianyi/preferences.py",), ()), ("zh_HANS", "验证未通过，使用常规顶点组读取", (False, ()))),
+    (("*", "Using standard vertex group reads on this platform"), (("Qianyi/preferences.py",), ()), ("zh_HANS", "当前平台使用常规顶点组读取", (False, ()))),
+    (("*", "Cannot save verification. Using standard vertex group reads"), (("Qianyi/preferences.py",), ()), ("zh_HANS", "无法保存验证结果，使用常规顶点组读取", (False, ()))),
     (
         ("*", "1:1 with the pattern, in millimetres"),
         (("Qianyi/ui/panels/silhouette.py:47",), ()),

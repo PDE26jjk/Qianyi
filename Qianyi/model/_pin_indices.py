@@ -13,9 +13,8 @@ import bpy
 import numpy as np
 
 
-# Blender 5.2 DNA_mesh_types.h, DNA_customdata_types.h and DNA_meshdata_types.h.
-# Exact build allowlist: an unverified patch or platform uses normal RNA.
-_VERIFIED = {((5, 2, 2), b"d13f752e3b9c")}
+# The verifier accepts only this audited layout. No offsets or pointers
+# are ever taken from a user file, a preferences entry or the result cache.
 _COUNTS = 432
 _VERT_DATA = 480
 _GROUP_NAMES = 1472
@@ -25,14 +24,14 @@ _DEFORM = np.dtype([("address", "<u8"), ("count", "<i4"), ("flag", "<i4")])
 _DEFORM_TYPE = 2
 
 
-def verified_mesh_layout():
+def supported_host():
     return (sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8
-            and (bpy.app.version, bpy.app.build_hash) in _VERIFIED
+            and sys.byteorder == "little" and bpy.app.version >= (5, 2, 0)
             and threading.current_thread() is threading.main_thread())
 
 
 def _reader():
-    if not verified_mesh_layout():
+    if not supported_host():
         return None
     try:
         kernel = ctypes.WinDLL("kernel32")
@@ -59,12 +58,16 @@ def _reader():
     return snapshot
 
 
-_snapshot = _reader()
+_snapshot = None
 
 
 def occupied_vertices(obj):
     """Return sparse indices, or None to request a regular full traversal."""
-    if _snapshot is None or threading.current_thread() is not threading.main_thread():
+    return _occupied(obj, _snapshot)
+
+
+def _occupied(obj, snapshot):
+    if snapshot is None or threading.current_thread() is not threading.main_thread():
         return None
     mesh = obj.data
     n = len(mesh.vertices)
@@ -75,7 +78,7 @@ def occupied_vertices(obj):
         # Check the RNA anchors on both sides of the custom data before
         # following any pointers. Fetch the polygon first (copy-on-write).
         face_offsets = mesh.polygons[0].as_pointer()
-        header = _snapshot(mesh.as_pointer(), _GROUP_NAMES + 16)
+        header = snapshot(mesh.as_pointer(), _GROUP_NAMES + 16)
         counts = struct.unpack_from("<4iQ", header, _COUNTS)
         if counts != (n, len(mesh.edges), len(mesh.polygons), len(mesh.loops), face_offsets):
             return None
@@ -91,11 +94,11 @@ def occupied_vertices(obj):
             return () if not layers and slot == -1 else None
         if not layers or not 0 <= slot < total:
             return None
-        layer = _snapshot(layers + slot * _LAYER_SIZE, _LAYER_SIZE)
+        layer = snapshot(layers + slot * _LAYER_SIZE, _LAYER_SIZE)
         kind, data = _LAYER.unpack_from(layer)
         if kind != _DEFORM_TYPE or not data:
             return None
-        records = _snapshot(data, n * _DEFORM.itemsize).view(_DEFORM)
+        records = snapshot(data, n * _DEFORM.itemsize).view(_DEFORM)
         counts = records["count"]
         if counts.min() < 0 or counts.max() > len(obj.vertex_groups):
             return None
@@ -104,6 +107,17 @@ def occupied_vertices(obj):
             return None
         if np.count_nonzero(present) > n // 4:
             return None  # Dense groups are cheaper to iterate sequentially.
-        return np.flatnonzero(present).tolist()
-    except (OSError, ValueError, IndexError, struct.error, MemoryError, OverflowError):
+        indices = np.flatnonzero(present).tolist()
+        # Cross-check both occupied and unoccupied records through RNA.
+        checks = [0, n // 2, n - 1]
+        if indices:
+            checks.extend((indices[0], indices[len(indices) // 2], indices[-1]))
+        for i in checks:
+            groups = mesh.vertices[i].groups
+            if len(groups) != counts[i]:
+                return None
+            if groups and groups[0].as_pointer() != int(records["address"][i]):
+                return None
+        return indices
+    except (OSError, ValueError, IndexError, struct.error, MemoryError, OverflowError, RuntimeError):
         return None

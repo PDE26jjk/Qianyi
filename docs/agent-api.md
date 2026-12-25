@@ -510,6 +510,13 @@ generator into the project with `generators.create()`.
 
 ## Simulation
 
+For recorded animation, see [record, scrub and resume](animation-cache.md).
+Live stepping, playing a stored pose and restoring solver history serve
+different purposes. Resume requires compatible PDNewton checkpoints and
+Apply on Start. Stop the run before changing topology. Cache overwrites and
+clears are outside Blender undo. For an editable example, the Alpha 3
+package contains the driven canopy in `04_Rainbell_Motion.blend`.
+
 | Call | Arguments | Returns |
 | --- | --- | --- |
 | `qyapi.sim.status()` | - | mode, prepared flag, engine binding, substeps, solver and last error |

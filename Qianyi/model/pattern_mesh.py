@@ -1,11 +1,9 @@
-import ctypes
 import hashlib
 import time
 
 import numpy as np
 import bpy
 
-from ._pin_indices import verified_mesh_layout
 from ..utilities.console import console_print, console
 from math import radians
 
@@ -43,23 +41,6 @@ def triangulator_choice() -> int:
         return 0
 
 
-def _write_face_starts(mesh, starts):
-    """Only accelerate fresh triangle offsets on a verified Blender build."""
-    faces = mesh.polygons
-    count = len(starts)
-    if (verified_mesh_layout() and not mesh.is_editmode and not mesh.is_evaluated
-            and count >= 2 and len(faces) == count and len(mesh.loops) == 3 * count
-            and starts.dtype == np.int32 and starts.flags.c_contiguous and starts.ndim == 1):
-        first = faces[0].as_pointer()
-        if (first and first % 4 == 0 and faces[1].as_pointer() == first + 4
-                and faces[-1].as_pointer() == first + 4 * (count - 1)):
-            # loops.add precedes polygons.add, so Blender owns and initializes
-            # the final sentinel. Copy only the count exposed offsets.
-            ctypes.memmove(first, starts.ctypes.data, starts.nbytes)
-            return
-    faces.foreach_set("loop_start", starts)
-
-
 def _write_triangles(mesh, points, triangles):
     """Use RNA bulk attributes when exposed, with the Mesh.from_pydata path as fallback."""
     count = len(triangles)
@@ -77,7 +58,9 @@ def _write_triangles(mesh, points, triangles):
         position.data.foreach_set("vector", coordinates.ravel())
     else:
         mesh.vertices.foreach_set("co", coordinates.ravel())
-    _write_face_starts(mesh, np.arange(0, count * 3, 3, dtype=np.intc))
+    # loop_start is PROP_UNSIGNED. Only the C unsigned int format ("I")
+    # uses RNA's bulk path. Blender initializes the final offset itself.
+    mesh.polygons.foreach_set("loop_start", np.arange(0, count * 3, 3, dtype=np.uintc))
     # The optional corner attribute avoids one RNA setter per loop. Never assume
     # it exists or write through a pointer to Blender's underlying storage.
     attribute = mesh.attributes.get(".corner_vert")

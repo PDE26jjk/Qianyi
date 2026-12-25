@@ -240,6 +240,8 @@ def main():
           "a loop disagrees with its vertex")
     # A sewing, so the reset is checked on a scene the seam data also lives in.
     back = build_square(project, "back", 40.0, origin=(120.0, 0.0))
+    # Growing the RNA collection can relocate its existing items.
+    front = pattern_named(project, "front")
     project.add_sewing(front.edges[0], 0.0, front.edges[0], 1.0, False,
                        back.edges[0], 0.0, back.edges[0], 1.0, False)
     check("the probe scene carries a sewing", len(project.sewings) == 1,
@@ -289,6 +291,7 @@ def main():
     from qmyi.operators import _2d_corner as corner_tools
 
     corner = build_square(project, "corner", 40.0, origin=(300.0, 0.0))
+    front = pattern_named(project, "front")
     corner_mesh = corner.mesh_object.data
     corner_positions = vertex_positions(corner_mesh)
     corner_shift = np.array((0.5, 0.25), dtype=np.float64)
@@ -410,6 +413,7 @@ def main():
           "a plain mesh passed the poll")
 
     # 7. one mapping call, one UV read and one UV write per rebuild
+    front = pattern_named(project, "front")
     from qmyi.utilities.console import console
     original_level = console.level
     original_profile = scene.qmyi.mesh_profile

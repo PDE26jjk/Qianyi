@@ -282,8 +282,19 @@ class CustomParameter(PropertyGroup):
     value: FloatProperty(name="Value", description="Value sent to the engine")
 
 
+class SolverSnapshot(PropertyGroup):
+    """Scene-local snapshot with a rename-safe Blender wind reference."""
+
+    payload: StringProperty()
+    wind: PointerProperty(type=bpy.types.Object)
+
+
 class SolverParams(PropertyGroup):
     """The solver name plus one typed property per engine parameter."""
+
+    saved_presets: CollectionProperty(type=SolverSnapshot)
+    previous_preset: PointerProperty(type=SolverSnapshot)
+    applied_preset: PointerProperty(type=SolverSnapshot)
 
     brush_mode: EnumProperty(name="Fold", default="RAISE",
         items=[("RAISE", "Raise", "Pull towards the visible side"),
@@ -420,6 +431,7 @@ for _spec in PARAMETERS:
 
 classes = (
     CustomParameter,
+    SolverSnapshot,
     SolverParams,
     CaptureProps,
 )

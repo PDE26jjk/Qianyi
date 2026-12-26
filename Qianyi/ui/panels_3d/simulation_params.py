@@ -13,6 +13,7 @@ import re
 import bpy
 
 from ... import declarations
+from ...model import solver_presets as library
 from ...model.solver_params import parameter_groups, EXPERIMENTAL_SOLVERS, PROTECTED_SOLVERS, CLOTH_CONTROLS
 from . import VIEW_3D_PT_qmyi_base
 
@@ -33,11 +34,26 @@ class QY_PT_solver(VIEW_3D_PT_qmyi_base):
         layout.prop(solver, "solver_name")
         if solver.solver_name == "NeDO" and not os.path.isfile(os.environ.get("QYDP_NEDO_WEIGHTS", "")):
             layout.label(text="NeDO weights not found", icon='ERROR')
+        name = library.current(solver)
+        saved = solver.saved_presets.get(name) is not None
+        row = layout.row(align=True)
+        row.label(text="Preset")
+        row.menu("QY_MT_solver_presets", text=name, translate=False)
+        if saved:
+            row.operator("qmyi.solver_delete_preset", text="", icon='TRASH').preset = name
+        row = layout.row(align=True)
+        op = row.operator("qmyi.solver_save_preset", icon='ADD')
+        if saved:
+            op.preset = name
+        previous = row.row(align=True)
+        previous.enabled = bool(solver.previous_preset.payload)
+        previous.operator("qmyi.solver_restore", icon='LOOP_BACK')
+        row = layout.row(align=True)
+        row.operator("qmyi.solver_import_json", icon='IMPORT')
+        row.operator("qmyi.solver_export_json", icon='EXPORT')
         row = layout.row(align=True)
         row.operator("qmyi.solver_apply_parameters", icon='PLAY')
-        row.operator("qmyi.solver_load_defaults", icon='LOOP_BACK')
-        row.operator("qmyi.solver_import_json", text="", icon='IMPORT')
-        layout.operator("qmyi.solver_fitting", icon='PRESET')
+        row.operator("qmyi.solver_load_defaults", icon='FILE_REFRESH')
         layout.prop(solver, "apply_on_start")
         if not solver.apply_on_start:
             layout.label(text="External solver settings", icon='INFO')
@@ -522,39 +538,111 @@ def draw_contact(layout, context):
                 row.label(text=f"{size/2**20:.2f} MiB  {mem['fractions'][name]:.1%}")
 
 
+def _apply(operator, context, action, *args):
+    try:
+        action(context.scene.qmyi.solver, *args)
+    except (ValueError, RuntimeError, TypeError, OverflowError, OSError) as exc:
+        operator.report({'ERROR'}, str(exc))
+        return {'CANCELLED'}
+    return {'FINISHED'}
+
+
+class QY_MT_solver_presets(bpy.types.Menu):
+    bl_idname = "QY_MT_solver_presets"
+    bl_label = "Solver Presets"
+
+    def draw(self, context):
+        panel = context.scene.qmyi.solver
+        layout = self.layout
+        for name in library.BUILTINS:  # One menu operator per built-in.
+            layout.operator("qmyi.solver_select", text=name).preset = name
+        if panel.saved_presets:
+            layout.separator()
+            layout.label(text="Saved in this scene")
+            for item in panel.saved_presets:  # One button per named scene snapshot.
+                layout.operator("qmyi.solver_select", text=item.name, translate=False).preset = item.name
+
+
+class SelectSolverPreset(bpy.types.Operator):
+    bl_idname = "qmyi.solver_select"
+    bl_label = "Select Solver Preset"
+    bl_options = {'UNDO'}
+    preset: bpy.props.StringProperty()
+
+    @classmethod
+    def description(cls, context, properties):
+        return library.BUILTINS.get(properties.preset, "Recall saved settings. Restore Previous reverses this switch")
+
+    def execute(self, context):
+        return _apply(self, context, library.select, self.preset)
+
+
+class SaveSolverPreset(bpy.types.Operator):
+    bl_idname = "qmyi.solver_save_preset"
+    bl_label = "Save Preset"
+    bl_description = "Remember the current solver settings in this scene. Save the blend file to keep them"
+    bl_options = {'UNDO'}
+    preset: bpy.props.StringProperty(name="Name", maxlen=65)
+    replace: bpy.props.BoolProperty(name="Replace existing preset", default=False)
+
+    def invoke(self, context, event):
+        self.replace = False
+        if not self.properties.is_property_set("preset"):
+            self.preset = ""
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        return _apply(self, context, library.save, self.preset, self.replace)
+
+
+class DeleteSolverPreset(bpy.types.Operator):
+    bl_idname = "qmyi.solver_delete_preset"
+    bl_label = "Delete Saved Preset"
+    bl_description = "Remove this saved preset from the scene without changing solver values"
+    bl_options = {'UNDO'}
+    preset: bpy.props.StringProperty(options={'HIDDEN'})
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event, message=self.preset)
+
+    def execute(self, context):
+        return _apply(self, context, library.remove, self.preset)
+
+
+class RestoreSolverPreset(bpy.types.Operator):
+    bl_idname = "qmyi.solver_restore"
+    bl_label = "Restore Previous"
+    bl_description = "Swap with the settings before the last preset switch, reset or import"
+    bl_options = {'UNDO'}
+
+    def execute(self, context):
+        return _apply(self, context, library.restore)
+
+
 class FittingPresetOperator(bpy.types.Operator):
     bl_idname = "qmyi.solver_fitting"
     bl_label = "Apply Fitting Preset"
+    bl_options = {'UNDO'}
 
     def execute(self, context):
-        from ...qyapi import sim, QyapiError
-        try:
-            sim.configure(preset="fitting_v1")
-        except QyapiError as error:
-            self.report({'ERROR'}, str(error))
-            return {'CANCELLED'}
-        return {'FINISHED'}
+        return _apply(self, context, library.select, "Fast Fitting")
 
 
 class LoadSolverDefaultsOperator(bpy.types.Operator):
     bl_idname = "qmyi.solver_load_defaults"
     bl_label = "Load Defaults"
-    bl_description = "Restore Qianyi solver defaults"
+    bl_description = "Reset the managed solver controls, enable Apply on start and disable wind"
+    bl_options = {'UNDO'}
 
     def execute(self, context):
-        try:
-            context.scene.qmyi.solver.load_defaults()
-        except ValueError as error:
-            self.report({'ERROR'}, str(error))
-            return {'CANCELLED'}
-        return {'FINISHED'}
+        return _apply(self, context, library.select, "Default")
 
 
 class ImportSolverParametersOperator(bpy.types.Operator):
     bl_idname = "qmyi.solver_import_json"
-    bl_label = "Import Parameter File"
-    bl_description = "Read a JSON object of engine parameters; unknown names become custom entries"
-
+    bl_label = "Import JSON"
+    bl_description = "Apply an exported solver snapshot or a flat JSON patch, preserving previous settings"
+    bl_options = {'UNDO'}
     filepath: bpy.props.StringProperty(subtype='FILE_PATH')
     filter_glob: bpy.props.StringProperty(default="*.json", options={'HIDDEN'})
 
@@ -563,14 +651,28 @@ class ImportSolverParametersOperator(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def execute(self, context):
-        solver = context.scene.qmyi.solver
-        try:
-            known, custom = solver.import_file(bpy.path.abspath(self.filepath))
-        except Exception as error:
-            self.report({'ERROR'}, f"cannot read {self.filepath}: {error}")
+        return _apply(self, context, library.import_file, bpy.path.abspath(self.filepath))
+
+
+class ExportSolverPreset(bpy.types.Operator):
+    bl_idname = "qmyi.solver_export_json"
+    bl_label = "Export JSON"
+    bl_description = "Export the current solver settings to a portable JSON file"
+    filepath: bpy.props.StringProperty(subtype='FILE_PATH')
+    filter_glob: bpy.props.StringProperty(default="*.json", options={'HIDDEN'})
+    check_existing: bpy.props.BoolProperty(default=True, options={'HIDDEN'})
+
+    def invoke(self, context, event):
+        self.filepath = "Qianyi-Solver.json"
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        if not self.filepath.lower().endswith(".json"):
+            self.report({'ERROR'}, "Select a .json file")
             return {'CANCELLED'}
-        self.report({'INFO'}, f"imported {known} parameters, {custom} custom entries")
-        return {'FINISHED'}
+        return _apply(self, context, library.export_file, bpy.path.abspath(self.filepath))
+
 
 
 class AddCustomParameterOperator(bpy.types.Operator):
@@ -602,6 +704,12 @@ classes = (
     QY_UL_custom_parameter,
     ApplySolverParametersOperator,
     DisableSavedWindOperator,
+    QY_MT_solver_presets,
+    SelectSolverPreset,
+    SaveSolverPreset,
+    DeleteSolverPreset,
+    RestoreSolverPreset,
+    ExportSolverPreset,
     FittingPresetOperator,
     RestoreGrabOperator,
     ContactPresetOperator,

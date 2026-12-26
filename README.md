@@ -36,6 +36,7 @@ Keep the entire Examples folder together, including Components.
 
 - [Drawing and measurements](docs/2d-strokes-and-measurements.md)
 - [Project component libraries](docs/project-library.md)
+- [Solver presets and JSON transfer (development)](docs/solver-presets.md)
 - [Recording, playback and resume](docs/animation-cache.md)
 - [Agent API](docs/agent-api.md) and [fitting workflow](docs/agent-fitting.md)
 - [Editor credits](Qianyi/README.md#credits) and [engine algorithms](https://github.com/PDE26jjk/Qianyi_DP/blob/main/docs/algorithm-references.md)

@@ -31,7 +31,7 @@ release.
 
 - The Alpha 3 package targets Windows x64 and Blender 5.2 with CPython 3.13.
   Tested on 5.2.2 LTS. Later releases require a matching engine ABI.
-  Install the inner ZIP through **Install from Disk**. It includes the 0.1.0a2 engine.
+  Install the NVIDIA ZIP directly through **Install from Disk**. It includes the 0.1.0a2 engine.
 - On first activation, a background Blender process checks the layout and
   behavior of sparse vertex groups on a disposable mesh. The cached result
   is local to the installation and Blender build. After a build change, use
@@ -322,4 +322,4 @@ blender -b --factory-startup --python-exit-code 1 --python tools/check_sewing_pa
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The release includes matching source. Demo scenes are distributed separately.

@@ -15,12 +15,12 @@ time and the console level - are described in
 
 ## Alpha 3 compatibility and examples
 
-The Windows x64 test archive pairs the **0.1.0-alpha.3** add-on with the
+The Windows x64 release archive pairs the **0.1.0-alpha.3** add-on with the
 unchanged **0.1.0a2** engine for Blender's CPython 3.13. The runtime check
 covered Blender 5.2.2 LTS. Source review alone does not qualify another
 Blender binary.
 
-1. Install the inner extension ZIP using a clean profile. Check the engine
+1. Install the extension ZIP using a clean profile. Check the engine
    path and version, close Blender and reopen without a development launcher.
    The supplied examples use PDNewton and gDel2D. They need no NeDO weights.
 2. Inspect **Preferences → Add-ons → Qianyi**. A fresh install runs one

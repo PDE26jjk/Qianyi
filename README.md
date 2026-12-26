@@ -6,13 +6,25 @@ the same timeline as the character. Qianyi supplies the editor and Python API.
 
 [Feature guide and roadmap](Qianyi/README.md) · [中文说明](Qianyi/README.zh-CN.md) · [Demos by PDE26jjk](https://space.bilibili.com/8300902)
 
+## Alpha 3
+
+Download **Qianyi-0.1.0-alpha.3-blender52-windows-x64-nvidia.zip** from
+[Releases](https://github.com/PDE26jjk/Qianyi/releases). The matching
+**Source.zip** contains both codebases and build instructions.
+The six demo scenes and the skirt component are distributed separately
+in the cloud drive folder.
+
 ## First session
 
-The Alpha 3 test package targets Windows x64, Blender 5.2 with CPython 3.13
+The Alpha 3 package targets Windows x64, Blender 5.2 with CPython 3.13
 and an NVIDIA GPU with a compatible driver. Blender 5.2.2 LTS was tested.
-Extract the outer archive and use **Install from Disk** on the inner extension
-ZIP. Keep the supplied component directory next to the examples. The default
+In Blender Preferences, choose **Add-ons → Install from Disk**, select
+the unopened NVIDIA ZIP, enable Qianyi and restart Blender. The default
 PDNewton solver uses the bundled engine without a separate model download.
+
+## Optional examples
+
+Keep the entire Examples folder together, including Components.
 
 | What to try | Example | First action |
 | --- | --- | --- |
@@ -35,4 +47,6 @@ image in classical Chinese poetry. The name also comes from a Chinese
 *gufeng* song of the same title with lyrics written to an existing melody.
 
 The Blender add-on uses [GPL-3.0-or-later](Qianyi/LICENSE).
-See the engine repository for its separate license and third-party credits.
+See [NOTICE](Qianyi/NOTICE) for component scope. Original engine code is
+Apache-2.0. The wheel includes separate notices for gCDT, gDel2D and other
+third-party code. The demo assets are described in [Examples](docs/examples.md).

@@ -24,9 +24,9 @@
 
 ## 运行要求
 
-- Alpha 3 测试包面向 Windows x64、Blender 5.2 和 CPython 3.13，实测版本为
-  Blender 5.2.2 LTS。更高版本需要匹配的 Python ABI。解压外层测试包，
-  在 Blender 中从磁盘安装内层 ZIP。包内引擎沿用 0.1.0a2。
+- Alpha 3面向 Windows x64、Blender 5.2 和 CPython 3.13，实测版本为
+  Blender 5.2.2 LTS。更高版本需要匹配的 Python ABI。
+  在 Blender 中从磁盘安装以 nvidia.zip 结尾的插件包，无需解压。包内引擎沿用 0.1.0a2。
 - 首次启用时，插件启动独立的 Blender 后台进程，用临时网格验证稀疏顶点组读取。
   此后在本机复用验证结果。更换 Blender 构建后，进入
   **偏好设置 → 插件 → Qianyi → 验证顶点组读取加速** 手动复验。

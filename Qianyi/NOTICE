@@ -1,0 +1,13 @@
+Qianyi 0.1.0-alpha.3
+PDE26jjk and Qianyi contributors
+
+The original Blender add-on is distributed under GPL-3.0-or-later.
+See LICENSE for the license text. The original Qianyi_DP engine code
+uses Apache-2.0. The packaged engine includes third-party components,
+including modified gCDT and gDel2D, under separate terms. See
+licenses/Qianyi_DP/ in the extension ZIP for the engine license,
+component notices and build metadata.
+
+Matching source accompanies the extension. Examples are available separately.
+Example scene assets are separate from the add-on code. The Polar
+character was created using VRoid Studio. No NeDO weights are included.

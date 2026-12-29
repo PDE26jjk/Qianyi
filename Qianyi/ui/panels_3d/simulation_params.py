@@ -201,6 +201,8 @@ class QY_PT_solver_debug(VIEW_3D_PT_qmyi_base):
     def draw(self, context):
         layout = self.layout
         layout.prop(context.scene.qmyi, "triangulator")
+        if context.scene.qmyi.triangulator in {'2', '3'}:
+            layout.prop(context.scene.qmyi, "mesh_workers")
         if context.scene.qmyi.triangulator == '1':
             layout.label(text="gCDT is not stable on every input yet", icon='ERROR')
         layout.prop(context.scene.qmyi, "mesh_profile")

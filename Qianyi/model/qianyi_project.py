@@ -17,6 +17,41 @@ from .sketch import Sketch
 from ..declarations import Panels
 
 
+def _rebuild_panels(panels, restore_saved=()):
+    """Keep CUDA sampling and all Blender operations on the main thread."""
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+    import Qianyi_DP
+
+    panels = list(panels)
+    workers = min(len(panels), bpy.context.scene.qmyi.mesh_workers)
+    if (workers < 2 or not hasattr(Qianyi_DP.geometry, "cpu_cdt_threshold")
+            or bpy.context.scene.qmyi.triangulator in {'0', '1'}):
+        for panel in panels:
+            panel.generate_mesh(force=True, restore_saved=panel in restore_saved)
+            panel.need_sewing_update = panel.is_invalid
+        return
+
+    pending = deque()
+
+    def finish():
+        panel, stages = pending.popleft()
+        next(stages, None)
+        panel.need_sewing_update = panel.is_invalid
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="QianyiCDT") as pool:
+        for panel in panels:
+            stages = panel.mesh_build_stages(pool, force=True, restore_saved=panel in restore_saved)
+            if next(stages, None) is None:
+                panel.need_sewing_update = panel.is_invalid
+            else:
+                pending.append((panel, stages))
+                if len(pending) >= workers:
+                    finish()
+        while pending:
+            finish()
+
+
 def _span_error(pattern, line1, line2):
     if line1 is None or line2 is None:
         return "a seam's run names an edge that is no longer in the scene"
@@ -777,9 +812,7 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
             for pattern in self.patterns:  # Explicit refresh also retries refused meshes.
                 pattern.mark_geometry_changed()
             self.calc_all_sewings_sections()
-            for pattern in self.patterns:  # Each pattern owns a Blender mesh.
-                pattern.generate_mesh(force=True)
-                pattern.need_sewing_update = pattern.is_invalid
+            _rebuild_panels(self.patterns)
             return
 
         visited = set()
@@ -794,6 +827,7 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                 member.need_sections = True
                 member.ensure_sections()
             self.calc_sewings_sections(seams)
+            rebuild = []
             for member in connected:  # Each object has its own mesh and sampling resolution.
                 # Compare against the grid actually meshed, not the fresh unlinked copy.
                 if (member.mesh_object is not None and not member.is_invalid
@@ -801,8 +835,10 @@ class QianyiProject(bpy.types.NodeTree, ModelData):
                     member.calc_mesh_edge_points()
                     member.mesh_pending = False
                 else:
-                    member.generate_mesh(force=True, restore_saved=member in restore_saved)
+                    rebuild.append(member)
+                    continue
                 member.need_sewing_update = member.is_invalid
+            _rebuild_panels(rebuild, restore_saved)
         if visited and global_data.renderers_enabled:
             # A new pairing can use the old triangles but still needs new connectors.
             from ..gizmos import view3d_overlay

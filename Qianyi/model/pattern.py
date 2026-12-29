@@ -20,7 +20,7 @@ from .. import global_data
 from ..utilities.cubic_spline import cubic_spline_2d_numpy
 from ..utilities.geometric_operation import resample_polyline
 from .model_data import ModelData, define_temp_prop, Selectable
-from .pattern_mesh import generate_pattern_mesh, restore_saved_mesh
+from .pattern_mesh import generate_pattern_mesh, restore_saved_mesh, sample_panel
 
 
 # Cached self-intersection state of a pattern outline. The answer comes from an
@@ -1179,6 +1179,10 @@ class Pattern(PropertyGroup, ModelData, Selectable):
         return (bbox[0] + bbox[1]) * 0.5
 
     def generate_mesh(self, scale_data=None, force=False, *, restore_saved=False):
+        # The synchronous path never yields.
+        next(self.mesh_build_stages(None, scale_data, force, restore_saved), None)
+
+    def mesh_build_stages(self, pool, scale_data=None, force=False, restore_saved=False):
         """Build this pattern's mesh from the samples it has.
 
         Only explicit rebuild and simulation preparation bypass the scene switch
@@ -1223,7 +1227,17 @@ class Pattern(PropertyGroup, ModelData, Selectable):
             reused = (restore_saved and carry is None and not self.pending_basis_angle
                       and restore_saved_mesh(self))
             if not reused:
-                self.mesh_object = generate_pattern_mesh(self, granularity, self.mesh_object, carry)
+                sampled = None
+                if pool is not None:
+                    sampled = sample_panel(self, granularity, defer=True)
+                    if callable(sampled):
+                        # This callable owns native arrays only. Resume on the main
+                        # thread before reading or writing any RNA properties.
+                        future = pool.submit(sampled)
+                        yield future
+                        sampled = future.result()
+                self.mesh_object = generate_pattern_mesh(
+                    self, granularity, self.mesh_object, carry, sampled=sampled)
                 self.write_geo_points()
         except Exception as error:
             # The sampler refuses geometry it cannot triangulate - a pattern thinner

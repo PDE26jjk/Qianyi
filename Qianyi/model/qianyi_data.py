@@ -88,14 +88,18 @@ class QianyiProps(PropertyGroup, ModelData):
     )
     triangulator: EnumProperty(
         name="Triangulator",
-        description="Which triangulator the mesh sampler runs: gDel2D is the "
-                    "mature one, gCDT the newer and faster one that is still "
-                    "unstable on some inputs",
+        description="Auto uses CPU CDT below 50,000 points per panel and gCDT otherwise",
         items=[
-            ('0', "gDel2D", "The mature triangulator (default)",),
-            ('1', "gCDT", "The newer, faster triangulator; still unstable",),
+            ('0', "gDel2D", "Legacy CUDA triangulator", 0),
+            ('1', "gCDT", "CUDA constrained triangulation", 1),
+            ('2', "CPU CDT", "CPU triangulation after CUDA sampling", 2),
+            ('3', "Auto", "Choose by sampled panel size, or use gCDT on legacy builds", 3),
         ],
-        default='0',
+        default='3',
+    )
+    mesh_workers: IntProperty(
+        name="Mesh Workers", min=1, max=8, default=4,
+        description="Maximum CPU panel jobs during a rebuild. One disables overlap",
     )
     mesh_profile: BoolProperty(
         name="Profile Mesh Build",

@@ -30,15 +30,10 @@ def _mark(name, started) -> float:
 
 
 def triangulator_choice() -> int:
-    """Which triangulator the sampler runs: the solver debug panel's setting.
-
-    gDel2D is the mature one; gCDT is newer and faster but still unstable on
-    some inputs, so anything that cannot read the setting falls back to gDel2D.
-    """
-    try:
-        return int(bpy.context.scene.qmyi.triangulator)
-    except Exception:
-        return 0
+    """Preserve explicit legacy modes and avoid unsupported IDs on older engines."""
+    import Qianyi_DP
+    value = int(bpy.context.scene.qmyi.triangulator)
+    return value if value < 2 or hasattr(Qianyi_DP.geometry, "cpu_cdt_threshold") else 1
 
 
 def _write_triangles(mesh, points, triangles):
@@ -257,57 +252,27 @@ def restore_saved_mesh(pattern):
     return True
 
 
-def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None):
-    points = pattern.mesh_edge_points
-    if len(points) < 3:
+def sample_panel(pattern, granularity, *, defer=False):
+    import Qianyi_DP
+    edge_points = np.array(pattern.mesh_edge_points, dtype=np.float32)
+    edge_points /= 1000
+    sizes, holes = _curve_layout(pattern)
+    options = {"triangulator": triangulator_choice()}
+    if defer:
+        options["defer_cpu"] = True
+    return Qianyi_DP.geometry.sample_points(
+        edge_points, pattern.mesh_edge_point_indices, sizes, holes, float(granularity), **options)
+
+
+def generate_pattern_mesh(pattern, granularity, mesh_obj, scale_data=None, *, sampled=None):
+    import Qianyi_DP
+    geometry = Qianyi_DP.geometry
+    if len(pattern.mesh_edge_points) < 3:
         return mesh_obj
     start_time = time.time()
-    edge_points = np.array(points, dtype=np.float32)
-    edge_points /= 1000
-    # edges = [(i, (i + 1) % len(edge_points)) for i in range(len(edge_points))]
-    # boundary = [np.min(edge_points, axis=0) - 0.5, np.max(edge_points, axis=0) + 0.5]
-    # boundary = ((boundary[0] + boundary[1]) / 2, boundary[1] - boundary[0] + 2)
-    # BoundaryTree = QuadTree.BoundaryTree
-    # quadtree = BoundaryTree(boundary[0][0], boundary[0][1], boundary[1][0], boundary[1][1], [edge_points],
-    #                         max_depth=16, min_size=0.5)
-
-    # console_print("quadtree: ", time.time() - start_time)
-    start_time = time.time()
-    # point_offset = np.array((quadtree.root.xmin, quadtree.root.ymin))
-
-    # def checker(point):
-    #     return quadtree.check_inside(point + point_offset) < 0
-
-    # sampling_points = poisson_disk_sampling(*boundary[1], granularity, (edge_points - point_offset).tolist(), checker,
-    #                                         9) + point_offset
-    #
-    # points = np.vstack((edge_points, sampling_points[len(edge_points):]))
-    # next_point = np.array([((i + 1) % len(edge_points)) for i in range(len(edge_points))], dtype=np.int32)
-    # sampling_points = taichi_mgr.execute(sample_points,edge_points, next_point, granularity).result()
-    import Qianyi_DP as qydp
-    geometry = qydp.geometry
-    curve_sizes, is_holes = _curve_layout(pattern)
-    all_points, triangles = geometry.sample_points(edge_points, pattern.mesh_edge_point_indices,
-                                                   curve_sizes, is_holes, float(granularity),
-                                                   triangulator=triangulator_choice())
+    all_points, triangles = sampled if sampled is not None else sample_panel(pattern, granularity)
     console_print("sample_points: ", time.time() - start_time)
     start_time = time.time()
-    # all_points = np.vstack((edge_points, sampling_points))
-    # constraint = np.column_stack([np.arange(next_point.size), next_point]).astype(np.int32)
-    # triangles = geometry.delaunay_2d(all_points, constraint)
-    # triangles = geometry.sample_points_dbg(edge_points, edge_points).reshape(-1,3)
-
-    # result = delaunay_2d_cdt(
-    #     points,  # 位置参数1: 顶点坐标
-    #     edges,  # 位置参数2: 边列表
-    #     [],  # 位置参数3: 面列表
-    #     2,  # 位置参数4: 输出类型
-    #     1e-5,  # 位置参数5: epsilon值
-    #     False  # 位置参数6: 是否需要原始ID映射
-    # )
-    # (out_verts, out_edges, out_faces, orig_verts, orig_edges, orig_faces) = result
-    # console_print("delaunay: ", time.time() - start_time)
-    # start_time = time.time()
     map_vertices = None
     map_uv = None
     res_index = None
